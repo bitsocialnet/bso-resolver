@@ -110,7 +110,7 @@ The following free public mainnet RPCs are the recommended defaults. Each was ch
 
 A resolve with `blockNumber` needs a provider that keeps the chain state at that block. The two publicnode endpoints keep only the most recent blocks: a read about 300 blocks (one hour) behind head was refused, and the resolve threw. `https://1rpc.io/eth` answered some of those reads and refused others. Use one of the first three providers for `blockNumber` resolves.
 
-`provider: "viem"` uses the default RPC of the installed viem version. With viem 2.55.1 that is `https://eth.merkle.io`, which answered the same check from Node.js with HTTP 429 (rate limited), so every resolve through it failed. Pass one of the URLs above instead.
+`provider: "viem"` uses the default RPC of the installed viem version, `https://ethereum.reth.rs/rpc` in viem 2.58.8. It passed the same check, including the `blockNumber` resolves.
 
 ## API
 

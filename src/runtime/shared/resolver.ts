@@ -40,13 +40,17 @@ function assertLog(log: unknown, method: string): asserts log is Logger {
 /** The BSIP-13 `.bso` registry every resolver reads from, on Ethereum mainnet.
  *  A protocol-level constant, not configurable: all clients must read the same
  *  contract. */
-export const BSO_REGISTRY = {
+export const BSO_REGISTRY: {
+  readonly chain: typeof mainnet;
+  readonly address: `0x${string}`;
+  readonly deploymentBlock: bigint;
+} = {
   chain: mainnet,
   address: "0x85085e9074542F7608D6B54F1151448f0f54b011",
   /** Block the registry was deployed at. A `blockNumber` below this reads a
    *  chain state where the registry does not exist yet, so the resolve throws. */
   deploymentBlock: 26_527_619n,
-} as const;
+};
 
 const BSO_TXT_RECORD_KEY = "bitsocial";
 
