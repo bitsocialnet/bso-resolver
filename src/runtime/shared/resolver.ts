@@ -1,7 +1,7 @@
 import type { Logger } from "@pkcprotocol/pkc-logger";
 import { createPublicClient, http, webSocket, type PublicClient } from "viem";
 import { mainnet } from "viem/chains";
-import { normalize } from "viem/ens";
+import { namehash, normalize } from "viem/ens";
 
 /** Host of a provider for logs and errors. The full URL often carries an API
  *  key in its path or query, which must not end up in a log buffer. */
@@ -36,6 +36,36 @@ function assertLog(log: unknown, method: string): asserts log is Logger {
     throw new TypeError(`${method}: "log" is required`);
   }
 }
+
+/** The BSIP-13 `.bso` registry every resolver reads from, on Ethereum mainnet.
+ *  A protocol-level constant, not configurable: all clients must read the same
+ *  contract. */
+export const BSO_REGISTRY: {
+  readonly chain: typeof mainnet;
+  readonly address: `0x${string}`;
+  readonly deploymentBlock: bigint;
+} = {
+  chain: mainnet,
+  address: "0x85085e9074542F7608D6B54F1151448f0f54b011",
+  /** Block the registry was deployed at. A `blockNumber` below this reads a
+   *  chain state where the registry does not exist yet, so the resolve throws. */
+  deploymentBlock: 26_527_619n,
+};
+
+const BSO_TXT_RECORD_KEY = "bitsocial";
+
+const registryTextAbi = [
+  {
+    name: "text",
+    type: "function",
+    stateMutability: "view",
+    inputs: [
+      { name: "node", type: "bytes32" },
+      { name: "key", type: "string" },
+    ],
+    outputs: [{ name: "", type: "string" }],
+  },
+] as const;
 
 export interface CanResolveBsoArgs {
   name: string;
@@ -79,13 +109,8 @@ export interface ResolverRuntime {
   ): PublicClient;
 }
 
-export function isBsoAliasDomain(address: string): boolean {
-  const lower = address.toLowerCase();
-  return lower.endsWith(".eth") || lower.endsWith(".bso");
-}
-
-export function normalizeBsoAliasDomain(address: string): string {
-  return address.endsWith(".bso") ? address.slice(0, -4) + ".eth" : address;
+export function isBsoName(name: string): boolean {
+  return name.toLowerCase().endsWith(".bso");
 }
 
 function createAbortError(): Error {
@@ -207,32 +232,45 @@ async function resolveWithClient({
 }): Promise<BsoResolveResult | undefined> {
   const resolvedName = name.includes(".") ? name : `${name}.bso`;
 
-  if (!isBsoAliasDomain(resolvedName)) {
-    throw new Error(`Unsupported TLD in "${name}". Only .bso and .eth domains are supported.`);
+  if (!isBsoName(resolvedName)) {
+    throw new Error(`Unsupported TLD in "${name}". Only .bso names are supported.`);
   }
 
-  const ethName = normalizeBsoAliasDomain(resolvedName);
-  const normalized = normalize(ethName);
+  // The node is the namehash of the normalized name with the .bso suffix kept.
+  const normalized = normalize(resolvedName);
+  const node = namehash(normalized);
 
   try {
-    const result = await client.getEnsText({
-      name: normalized,
-      key: "bitsocial",
+    const record = await client.readContract({
+      address: BSO_REGISTRY.address,
+      abi: registryTextAbi,
+      functionName: "text",
+      args: [node, BSO_TXT_RECORD_KEY],
       ...(blockNumber !== undefined ? { blockNumber } : {}),
     });
 
-    if (result == null) {
+    // The registry returns an empty string for names with no record, which
+    // covers unregistered, expired and grace-period names.
+    if (!record) {
       return undefined;
     }
 
-    return parseBitsocialTxtRecord(result);
+    return parseBitsocialTxtRecord(record);
   } catch (error) {
     if (isAbortError(error)) {
       throw error;
     }
 
     if (error instanceof Error) {
-      (error as any).details = { name, resolvedName, ethName, normalized, blockNumber, chain: "mainnet" };
+      (error as any).details = {
+        name,
+        resolvedName,
+        normalized,
+        node,
+        blockNumber,
+        chain: BSO_REGISTRY.chain.name,
+        registryAddress: BSO_REGISTRY.address,
+      };
     }
     throw error;
   }
@@ -254,7 +292,7 @@ class ResolverRuntimeImpl implements ResolverRuntime {
     }
 
     return createPublicClient({
-      chain: mainnet,
+      chain: BSO_REGISTRY.chain,
       transport,
       ...(batch === false
         ? {}
@@ -268,7 +306,7 @@ export function createResolverRuntime(): ResolverRuntime {
 }
 
 export function canResolveBso({ name }: CanResolveBsoArgs): boolean {
-  return isBsoAliasDomain(name);
+  return isBsoName(name);
 }
 
 export abstract class BaseBsoResolver {

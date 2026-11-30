@@ -1,6 +1,8 @@
 # @bitsocial/bso-resolver
 
-Resolve `.bso` domain names via `bitsocial` TXT records.
+Resolve `.bso` names to their `bitsocial` TXT records from the [BSIP-13](https://bsips.bitsocial.net/bsip-13#resolving-bso-names) registry.
+
+The registry is [`0x85085e9074542F7608D6B54F1151448f0f54b011`](https://etherscan.io/address/0x85085e9074542F7608D6B54F1151448f0f54b011#code) on Ethereum mainnet, deployed at block `26527619`. The address is fixed in the package and cannot be configured, so `provider` must be an Ethereum mainnet RPC.
 
 ## Install
 
@@ -80,10 +82,11 @@ const record2 = await resolver.resolve({
 });
 
 // Optional: pin resolution to a historical block for deterministic reads
-// (must be >= 23085558, the block where the ENS universal resolver was deployed)
+// (must be at or after 26527619, the block the registry was deployed at, and the
+// provider must keep state for that block: see "Recommended chain providers")
 const record3 = await resolver.resolve({
   name: "example.bso",
-  blockNumber: 23500000n,
+  blockNumber: 26527641n,
   log,
 });
 
@@ -94,14 +97,20 @@ await resolver2.destroy({ log });
 
 ## Recommended chain providers
 
-The following free public mainnet RPCs have been verified to resolve `.bso` names reliably (verified 2026-04-19):
+The following free public mainnet RPCs are the recommended defaults. Each was checked against the registry on 2026-11-30 with the live suite (`BSO_LIVE_PROVIDER=<url> npm run test:live`):
 
-- `https://eth.drpc.org`
-- `https://ethereum.publicnode.com`
-- `https://ethereum-rpc.publicnode.com`
-- `https://rpc.mevblocker.io`
-- `https://1rpc.io/eth`
-- `https://eth-pokt.nodies.app`
+| Provider | Resolve at head | Burst in one `eth_call` | Resolve with `blockNumber` |
+| --- | --- | --- | --- |
+| `https://eth.drpc.org` | yes | yes | yes |
+| `https://rpc.mevblocker.io` | yes | yes | yes |
+| `https://eth-pokt.nodies.app` | yes | yes | yes |
+| `https://ethereum.publicnode.com` | yes | yes | no |
+| `https://ethereum-rpc.publicnode.com` | yes | yes | no |
+| `https://1rpc.io/eth` | yes | yes | unreliable |
+
+A resolve with `blockNumber` needs a provider that keeps the chain state at that block. The two publicnode endpoints keep only the most recent blocks: a read about 300 blocks (one hour) behind head was refused, and the resolve threw. `https://1rpc.io/eth` answered some of those reads and refused others. Use one of the first three providers for `blockNumber` resolves.
+
+`provider: "viem"` uses the default RPC of the installed viem version, `https://ethereum.reth.rs/rpc` in viem 2.58.8. It passed the same check, including the `blockNumber` resolves.
 
 ## API
 
@@ -124,16 +133,16 @@ const resolver = new BsoResolver({
 
 #### `resolver.resolve({ name, log, blockNumber?, abortSignal? }): Promise<BsoResolveResult | undefined>`
 
-Resolves a `.bso` name by looking up the `bitsocial` TXT record.
+Resolves a `.bso` name by reading its `bitsocial` TXT record from the BSIP-13 registry: the name is normalized, hashed with the `.bso` suffix kept (`node = namehash(name)`), and looked up with the registry's `text(node, "bitsocial")`. A name without a TLD is treated as `.bso`; any other TLD throws.
 
 - **`name`** - The domain name to resolve (e.g. `"example.bso"`)
 - **`log`** - A `Logger` from `@pkcprotocol/pkc-logger`. pkc-js passes one tagged with the name being resolved. A failed resolve is logged at `trace` level. Logs and `error.details.provider` show only the provider's host, never the full URL (which often carries an API key). Throws `TypeError` if missing.
-- **`blockNumber`** (optional) - `bigint` block number to pin the text-record read to a canonical historical block. When omitted, resolves at head (`'latest'`). Useful when independent verifiers must read the same registry state deterministically. Must be `>= 23085558` — viem resolves through the ENS universal resolver, which was deployed at that block, and throws `ChainDoesNotSupportContract` for older blocks.
+- **`blockNumber`** (optional) - `bigint` block number to pin the text-record read to a canonical historical block. When omitted, resolves at head (`'latest'`). Useful when independent verifiers must read the same registry state deterministically. Must be `>= 26527619`, the block the registry was deployed at. An older block reads a chain state where the registry does not exist, so the resolve throws instead of returning `undefined`. The provider must also keep state for that block: some free RPCs only serve recent blocks and reject the request, which also throws (see [Recommended chain providers](#recommended-chain-providers)).
 - **`abortSignal`** (optional) - Abort signal used to cancel an in-flight resolve
 
 Returns a [`BsoResolveResult`](#return-type-bsoresolveresult), or `undefined` if not found.
 
-`undefined` specifically means the lookup completed successfully but no `bitsocial` TXT record exists for `name` — either the name itself does not exist, or it exists but has no `bitsocial` text record set. Network/RPC failures and malformed TXT records throw rather than return `undefined`, so callers that need to distinguish "not found" from "lookup failed" should both `try/catch` and check for `result === undefined`.
+`undefined` specifically means the lookup completed successfully but no `bitsocial` TXT record exists for `name` — the name is unregistered, expired or in its grace period, or it is registered but has no `bitsocial` text record set. Network/RPC failures and malformed TXT records throw rather than return `undefined`, so callers that need to distinguish "not found" from "lookup failed" should both `try/catch` and check for `result === undefined`.
 
 TXT value format: `<ipnsPublicKey>[;key=value;other=value]` -> `{ publicKey, key, other }`
 
@@ -187,7 +196,7 @@ new BsoResolver({ key, provider, batch: false });
 Notes:
 
 - Resolves pinned to a `blockNumber` only batch with other resolves at the same block; resolves at different blocks are never merged.
-- Each call in the batch is independent (`allowFailure: true`) — one failing name does not poison the batch, and CCIP-read (offchain) names keep working.
+- Each call in the batch is independent (`allowFailure: true`) — one failing name does not poison the batch.
 - If the batched RPC call itself fails, all names in that batch fail together; callers like `pkc-js` fall back to the next provider per name, where they re-batch.
 
 ## Caching
@@ -207,6 +216,14 @@ Install the Playwright browser binaries used by the browser suite with:
 ```bash
 npm run test:browser:install
 ```
+
+Run the live suite, which reads the deployed registry through public RPC endpoints, with:
+
+```bash
+npm run test:live
+```
+
+It is separate from `npm test` because it depends on the network; CI runs it as its own job.
 
 Run the browser suite on Playwright's Chromium and Firefox engines with:
 
