@@ -97,14 +97,20 @@ await resolver2.destroy({ log });
 
 ## Recommended chain providers
 
-The following free public mainnet RPCs are the recommended defaults. They will be re-verified against the registry once it is deployed on mainnet, and the verification date recorded here:
+The following free public mainnet RPCs are the recommended defaults. Each was checked against the registry on 2026-11-30 with the live suite (`BSO_LIVE_PROVIDER=<url> npm run test:live`):
 
-- `https://eth.drpc.org`
-- `https://ethereum.publicnode.com`
-- `https://ethereum-rpc.publicnode.com`
-- `https://rpc.mevblocker.io`
-- `https://1rpc.io/eth`
-- `https://eth-pokt.nodies.app`
+| Provider | Resolve at head | Burst in one `eth_call` | Resolve with `blockNumber` |
+| --- | --- | --- | --- |
+| `https://eth.drpc.org` | yes | yes | yes |
+| `https://rpc.mevblocker.io` | yes | yes | yes |
+| `https://eth-pokt.nodies.app` | yes | yes | yes |
+| `https://ethereum.publicnode.com` | yes | yes | no |
+| `https://ethereum-rpc.publicnode.com` | yes | yes | no |
+| `https://1rpc.io/eth` | yes | yes | unreliable |
+
+A resolve with `blockNumber` needs a provider that keeps the chain state at that block. The two publicnode endpoints keep only the most recent blocks: a read about 300 blocks (one hour) behind head was refused, and the resolve threw. `https://1rpc.io/eth` answered some of those reads and refused others. Use one of the first three providers for `blockNumber` resolves.
+
+`provider: "viem"` uses the default RPC of the installed viem version. With viem 2.55.1 that is `https://eth.merkle.io`, which answered the same check from Node.js with HTTP 429 (rate limited), so every resolve through it failed. Pass one of the URLs above instead.
 
 ## API
 
