@@ -1,6 +1,6 @@
 import type { Logger } from "@pkcprotocol/pkc-logger";
 import { createPublicClient, http, webSocket, type PublicClient } from "viem";
-import { sepolia } from "viem/chains";
+import { mainnet } from "viem/chains";
 import { namehash, normalize } from "viem/ens";
 
 /** Host of a provider for logs and errors. The full URL often carries an API
@@ -37,17 +37,15 @@ function assertLog(log: unknown, method: string): asserts log is Logger {
   }
 }
 
-/** The BSIP-13 `.bso` registry every resolver reads from. A protocol-level
- *  constant, not configurable: all clients must read the same contract.
- *
- *  TODO(before merge): this is the Sepolia test deployment. Switch `chain`,
- *  `address` and `deploymentBlock` to the mainnet registry once it is deployed. */
+/** The BSIP-13 `.bso` registry every resolver reads from, on Ethereum mainnet.
+ *  A protocol-level constant, not configurable: all clients must read the same
+ *  contract. */
 export const BSO_REGISTRY = {
-  chain: sepolia,
-  address: "0x897464025Cd22A3d1b3a8760d5E4dBe2C572D708",
+  chain: mainnet,
+  address: "0x85085e9074542F7608D6B54F1151448f0f54b011",
   /** Block the registry was deployed at. A `blockNumber` below this reads a
    *  chain state where the registry does not exist yet, so the resolve throws. */
-  deploymentBlock: 12_222_608n,
+  deploymentBlock: 26_527_619n,
 } as const;
 
 const BSO_TXT_RECORD_KEY = "bitsocial";

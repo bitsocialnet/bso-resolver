@@ -9,6 +9,7 @@ export default defineConfig({
     name: "live",
     // Public RPCs fail intermittently; each test also fails over between providers.
     retry: 2,
-    testTimeout: 60_000,
+    // Each test makes one pass over the providers, 10s at most per provider.
+    testTimeout: 120_000,
   },
 });

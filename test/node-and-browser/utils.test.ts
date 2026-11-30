@@ -52,11 +52,9 @@ describe("BSIP-13 node vectors", () => {
 });
 
 describe("BSO_REGISTRY", () => {
-  // The registry is not deployed on mainnet yet, so this branch points at the
-  // Sepolia deployment. Remove `.fails` in the commit that switches
-  // BSO_REGISTRY to mainnet: until then this expected failure is the reminder
-  // that the package must not be released.
-  it.fails("points at the mainnet registry", () => {
+  it("points at the mainnet registry", () => {
     expect(BSO_REGISTRY.chain.id).toBe(1);
+    expect(BSO_REGISTRY.address).toBe("0x85085e9074542F7608D6B54F1151448f0f54b011");
+    expect(BSO_REGISTRY.deploymentBlock).toBe(26_527_619n);
   });
 });

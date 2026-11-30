@@ -2,7 +2,7 @@
 
 Resolve `.bso` names to their `bitsocial` TXT records from the [BSIP-13](https://bsips.bitsocial.net/bsip-13#resolving-bso-names) registry.
 
-> **Pre-release:** the registry is not on Ethereum mainnet yet, so this branch reads the Sepolia test deployment at [`0x897464025Cd22A3d1b3a8760d5E4dBe2C572D708`](https://sepolia.etherscan.io/address/0x897464025Cd22A3d1b3a8760d5E4dBe2C572D708#code) and needs a Sepolia RPC as `provider`. The examples below are written for mainnet, which is what the released package will use.
+The registry is [`0x85085e9074542F7608D6B54F1151448f0f54b011`](https://etherscan.io/address/0x85085e9074542F7608D6B54F1151448f0f54b011#code) on Ethereum mainnet, deployed at block `26527619`. The address is fixed in the package and cannot be configured, so `provider` must be an Ethereum mainnet RPC.
 
 ## Install
 
@@ -82,11 +82,11 @@ const record2 = await resolver.resolve({
 });
 
 // Optional: pin resolution to a historical block for deterministic reads
-// (must be at or after the block the registry was deployed at, see resolve() below;
-// this example block is on the Sepolia test deployment)
+// (must be at or after 26527619, the block the registry was deployed at, and the
+// provider must keep state for that block: see "Recommended chain providers")
 const record3 = await resolver.resolve({
   name: "example.bso",
-  blockNumber: 12222700n,
+  blockNumber: 26527641n,
   log,
 });
 
@@ -131,7 +131,7 @@ Resolves a `.bso` name by reading its `bitsocial` TXT record from the BSIP-13 re
 
 - **`name`** - The domain name to resolve (e.g. `"example.bso"`)
 - **`log`** - A `Logger` from `@pkcprotocol/pkc-logger`. pkc-js passes one tagged with the name being resolved. A failed resolve is logged at `trace` level. Logs and `error.details.provider` show only the provider's host, never the full URL (which often carries an API key). Throws `TypeError` if missing.
-- **`blockNumber`** (optional) - `bigint` block number to pin the text-record read to a canonical historical block. When omitted, resolves at head (`'latest'`). Useful when independent verifiers must read the same registry state deterministically. Must be at or after the registry's deployment block (`12222608` for the Sepolia test deployment; the mainnet block will be listed here once the registry is deployed). An older block reads a chain state where the registry does not exist, so the resolve throws instead of returning `undefined`. The provider must also keep state for that block: many free RPCs only serve recent blocks.
+- **`blockNumber`** (optional) - `bigint` block number to pin the text-record read to a canonical historical block. When omitted, resolves at head (`'latest'`). Useful when independent verifiers must read the same registry state deterministically. Must be `>= 26527619`, the block the registry was deployed at. An older block reads a chain state where the registry does not exist, so the resolve throws instead of returning `undefined`. The provider must also keep state for that block: some free RPCs only serve recent blocks and reject the request, which also throws (see [Recommended chain providers](#recommended-chain-providers)).
 - **`abortSignal`** (optional) - Abort signal used to cancel an in-flight resolve
 
 Returns a [`BsoResolveResult`](#return-type-bsoresolveresult), or `undefined` if not found.
