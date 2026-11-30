@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { BsoResolver } from "@bitsocial/bso-resolver";
 import { BSO_REGISTRY } from "../../src/runtime/shared/resolver.js";
+import { createTestLog } from "../test-log.js";
+
+const log = createTestLog();
 
 // Reads the deployed BSIP-13 registry (see BSO_REGISTRY) through public RPCs.
 // Expected records come from the BSIP-13 seed list:
@@ -34,14 +37,14 @@ async function withResolver<T>(
     // A provider that accepts the request and never answers would otherwise
     // hold the test until it times out, so the next provider is never tried.
     // destroy() rejects the pending resolve, which moves the loop on.
-    const deadline = setTimeout(() => void resolver.destroy(), ATTEMPT_TIMEOUT_MS);
+    const deadline = setTimeout(() => void resolver.destroy({ log }), ATTEMPT_TIMEOUT_MS);
     try {
       return await run(resolver);
     } catch (error) {
       lastError = error;
     } finally {
       clearTimeout(deadline);
-      await resolver.destroy();
+      await resolver.destroy({ log });
     }
   }
   throw lastError;
@@ -50,7 +53,7 @@ async function withResolver<T>(
 function resolveLive(name: string, blockNumber?: bigint, providers?: string[]) {
   return withResolver(
     (resolver) =>
-      resolver.resolve({ name, ...(blockNumber !== undefined ? { blockNumber } : {}) }),
+      resolver.resolve({ log, name, ...(blockNumber !== undefined ? { blockNumber } : {}) }),
     providers
   );
 }
@@ -122,7 +125,7 @@ describe(`BSIP-13 registry on ${BSO_REGISTRY.chain.name} (live)`, () => {
             "5chan.bso",
             "日本語.bso",
             "bso-resolver-live-test-never-registered-7f3a9c.bso",
-          ].map((name) => resolver.resolve({ name }))
+          ].map((name) => resolver.resolve({ log, name }))
         );
 
         expect(results).toEqual([
@@ -159,6 +162,7 @@ describe(`BSIP-13 registry on ${BSO_REGISTRY.chain.name} (live)`, () => {
     await withResolver(async (resolver) => {
       await expect(
         resolver.resolve({
+          log,
           name: "blog.bitsocial.bso",
           blockNumber: BSO_REGISTRY.deploymentBlock - 1n,
         })

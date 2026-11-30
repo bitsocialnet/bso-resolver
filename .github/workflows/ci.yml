@@ -15,7 +15,7 @@ jobs:
         with: { node-version: 22, cache: 'npm' }
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
       - run: npm test
   # Reads the deployed BSIP-13 registry through public RPCs. Kept apart from
   # `npm test` so a failure here is recognisably an RPC/chain problem.
