@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.1.0...v0.2.0) (2026-11-30)
+
+### ⚠ BREAKING CHANGES
+
+* **resolve:** only .bso names are resolved. A .eth name, or any
+other TLD, makes canResolve() return false and resolve() throw. Names
+are no longer looked up in ENS.
+
+### Features
+
+* **resolve:** resolve .bso names from the BSIP-13 registry ([#15](https://github.com/bitsocialnet/bso-resolver/issues/15)) ([4804161](https://github.com/bitsocialnet/bso-resolver/commit/4804161f77b3c3768a66c674be15ea57f75edf39))
+
 ## [0.1.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.0.12...v0.1.0) (2026-11-27)
 
 ### ⚠ BREAKING CHANGES
