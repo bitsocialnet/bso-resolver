@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.2.0...v0.3.0) (2026-12-07)
+
+### ⚠ BREAKING CHANGES
+
+* **resolve:** resolve() no longer resolves a name that is not already in
+normalized form (for example "Example.bso"), and no longer adds ".bso" to a
+name with no TLD.
+
+* test(live): a bare name and a non-normalized spelling no longer resolve
+
+* fix(resolve): throw for a name that is not in normalized form
+
+Returning undefined made a wrong spelling look like an unregistered name.
+Bad input now throws, as an unsupported TLD does, and the error names the
+normalized spelling. Callers test a name with normalize() before resolving it.
+
+### Bug Fixes
+
+* **resolve:** refuse a name that is not in normalized form, add normalize() ([#19](https://github.com/bitsocialnet/bso-resolver/issues/19)) ([beea1d1](https://github.com/bitsocialnet/bso-resolver/commit/beea1d1cda75b3514eebae8196bd7f49af12995b)), closes [pkcprotocol/pkc-js#673](https://github.com/pkcprotocol/pkc-js/issues/673)
+
 ## [0.2.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.1.0...v0.2.0) (2026-11-30)
 
 ### ⚠ BREAKING CHANGES
