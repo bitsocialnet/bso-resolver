@@ -129,16 +129,12 @@ describe("BsoResolver", () => {
     await resolver.destroy({ log });
   });
 
-  it("defaults to .bso when name has no TLD", async () => {
-    (createPublicClient as Mock).mockImplementation(() => ({
-      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
-    }));
-
+  // "example" and "example.bso" are different strings, so only one of them may resolve (pkc-js#673).
+  it("throws for a name with no TLD without touching the chain", async () => {
     const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
-    const result = await resolver.resolve({ log, name: "example" });
 
-    expect(result).toEqual({ publicKey: VALID_PUBLIC_KEY });
-    expect(getMockReadContract()).toHaveBeenCalledWith(textCall("example.bso"));
+    await expect(resolver.resolve({ log, name: "example" })).rejects.toThrow("Unsupported TLD");
+    expect(getMockReadContract()).not.toHaveBeenCalled();
 
     await resolver.destroy({ log });
   });
@@ -251,18 +247,67 @@ describe("BsoResolver", () => {
     await resolver.destroy({ log });
   });
 
-  it("normalizes mixed-case names to the same node", async () => {
+  // pkc-js#673: a spelling that normalization would change is a different string from the name, and
+  // pkc-js compares names as exact strings. Answering for it let one name verify under many spellings.
+  it.each([
+    ["an ASCII capital", "MeMeS.bso"],
+    ["a capital in the TLD", "memes.BSO"],
+    ["a non-ASCII capital", "b\u00D6t.bso"],
+    ["a soft hyphen, which normalization drops", "me\u00ADmes.bso"],
+    ["a fullwidth letter, which normalization maps", "\uFF4Demes.bso"],
+    ["a character normalization disallows", "me\u200Dmes.bso"],
+  ])("throws for a name with %s without touching the chain", async (_label, name) => {
     (createPublicClient as Mock).mockImplementation(() => ({
       readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
     }));
 
     const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
-    await resolver.resolve({ log, name: "MeMeS.BSO" });
 
-    expect(getMockReadContract()).toHaveBeenCalledWith(textCall("memes.bso"));
+    await expect(resolver.resolve({ log, name })).rejects.toThrow("not in normalized form");
+    expect(getMockReadContract()).not.toHaveBeenCalled();
+
+    await resolver.destroy({ log });
+  });
+
+  it("names the normalized spelling in the error when there is one", async () => {
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+
+    const error = await resolver.resolve({ log, name: "MeMeS.BSO" }).catch((e) => e);
+    expect(error.message).toContain('"memes.bso"');
+    expect(error.details).toEqual({ name: "MeMeS.BSO", normalized: "memes.bso", provider: "viem" });
+
+    const noSpelling = await resolver.resolve({ log, name: "me\u200Dmes.bso" }).catch((e) => e);
+    expect(noSpelling.message).toContain("not in normalized form");
+    expect(noSpelling.details).toEqual({ name: "me\u200Dmes.bso", normalized: undefined, provider: "viem" });
+
+    await resolver.destroy({ log });
+  });
+
+  it("hashes a normalized name to the BSIP-13 node", async () => {
+    (createPublicClient as Mock).mockImplementation(() => ({
+      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
+    }));
+
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+    await resolver.resolve({ log, name: "memes.bso" });
+
     expect(getMockReadContract().mock.calls[0][0].args[0]).toBe(
       "0x32766e8bc53e343c21d132d673d112b27f0e1aa11965199b934d29721837a941"
     );
+
+    await resolver.destroy({ log });
+  });
+
+  it("resolves a normalized non-ASCII name", async () => {
+    (createPublicClient as Mock).mockImplementation(() => ({
+      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
+    }));
+
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+    const result = await resolver.resolve({ log, name: "b\u00F6t.bso" });
+
+    expect(result).toEqual({ publicKey: VALID_PUBLIC_KEY });
+    expect(getMockReadContract()).toHaveBeenCalledWith(textCall("b\u00F6t.bso"));
 
     await resolver.destroy({ log });
   });
@@ -405,7 +450,6 @@ describe("BsoResolver", () => {
       expect(error.message).toBe("RPC error");
       expect(error.details).toEqual({
         name: "example.bso",
-        resolvedName: "example.bso",
         provider: "viem",
         normalized: "example.bso",
         node: namehash("example.bso"),

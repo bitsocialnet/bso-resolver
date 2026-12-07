@@ -113,6 +113,23 @@ export function isBsoName(name: string): boolean {
   return name.toLowerCase().endsWith(".bso");
 }
 
+/** The one spelling of a `.bso` name: ENSIP-15 normalization, the same as ENS.
+ *  Returns the name unchanged when it is already normalized, and throws when
+ *  the name has no normalized spelling (a disallowed character, for example).
+ *  A name is valid only when `normalizeBsoName({ name }) === name`. */
+export function normalizeBsoName({ name }: { name: string }): string {
+  return normalize(name);
+}
+
+/** The normalized spelling of `name`, or `undefined` when it has none. */
+function normalizedSpellingOf(name: string): string | undefined {
+  try {
+    return normalizeBsoName({ name });
+  } catch {
+    return undefined;
+  }
+}
+
 function createAbortError(): Error {
   const error = new Error("The operation was aborted.");
   error.name = "AbortError";
@@ -230,14 +247,25 @@ async function resolveWithClient({
   name: string;
   blockNumber?: bigint | undefined;
 }): Promise<BsoResolveResult | undefined> {
-  const resolvedName = name.includes(".") ? name : `${name}.bso`;
-
-  if (!isBsoName(resolvedName)) {
+  if (!isBsoName(name)) {
     throw new Error(`Unsupported TLD in "${name}". Only .bso names are supported.`);
   }
 
+  // A spelling that normalization would change is not the name. Resolving it
+  // as the normalized name would let one name verify under many spellings,
+  // while every consumer compares names as exact strings. Callers test the
+  // spelling with normalize() first, as they test the TLD with canResolve().
+  const normalized = normalizedSpellingOf(name);
+  if (normalized !== name) {
+    const error = new Error(
+      `${JSON.stringify(name)} is not in normalized form` +
+        (normalized === undefined ? "." : `. Its normalized spelling is ${JSON.stringify(normalized)}.`)
+    );
+    (error as any).details = { name, normalized };
+    throw error;
+  }
+
   // The node is the namehash of the normalized name with the .bso suffix kept.
-  const normalized = normalize(resolvedName);
   const node = namehash(normalized);
 
   try {
@@ -264,7 +292,6 @@ async function resolveWithClient({
     if (error instanceof Error) {
       (error as any).details = {
         name,
-        resolvedName,
         normalized,
         node,
         blockNumber,
@@ -329,6 +356,12 @@ export abstract class BaseBsoResolver {
 
   canResolve({ name }: CanResolveBsoArgs): boolean {
     return canResolveBso({ name });
+  }
+
+  /** The normalized spelling of a `.bso` name. Synchronous and local: no
+   *  client, no network. See `normalizeBsoName`. */
+  normalize({ name }: { name: string }): string {
+    return normalizeBsoName({ name });
   }
 
   async resolve({

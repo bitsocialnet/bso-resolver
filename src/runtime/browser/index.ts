@@ -5,7 +5,7 @@ import {
 } from "../shared/resolver.js";
 
 export type { BsoResolveResult, BsoResolverArgs, BsoResolverBatchOptions } from "../shared/resolver.js";
-export { DEFAULT_BATCH_OPTIONS } from "../shared/resolver.js";
+export { DEFAULT_BATCH_OPTIONS, normalizeBsoName } from "../shared/resolver.js";
 
 const runtime = createResolverRuntime();
 
