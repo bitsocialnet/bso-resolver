@@ -256,17 +256,29 @@ describe("BsoResolver", () => {
     ["a soft hyphen, which normalization drops", "me\u00ADmes.bso"],
     ["a fullwidth letter, which normalization maps", "\uFF4Demes.bso"],
     ["a character normalization disallows", "me\u200Dmes.bso"],
-  ])("refuses a name with %s without touching the chain", async (_label, name) => {
+  ])("throws for a name with %s without touching the chain", async (_label, name) => {
     (createPublicClient as Mock).mockImplementation(() => ({
       readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
     }));
 
     const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
-    const result = await resolver.resolve({ log, name });
 
-    expect(result).toBeUndefined();
+    await expect(resolver.resolve({ log, name })).rejects.toThrow("not in normalized form");
     expect(getMockReadContract()).not.toHaveBeenCalled();
-    expect(log.trace).toHaveBeenCalledWith(expect.stringContaining("not in normalized form"));
+
+    await resolver.destroy({ log });
+  });
+
+  it("names the normalized spelling in the error when there is one", async () => {
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+
+    const error = await resolver.resolve({ log, name: "MeMeS.BSO" }).catch((e) => e);
+    expect(error.message).toContain('"memes.bso"');
+    expect(error.details).toEqual({ name: "MeMeS.BSO", normalized: "memes.bso", provider: "viem" });
+
+    const noSpelling = await resolver.resolve({ log, name: "me\u200Dmes.bso" }).catch((e) => e);
+    expect(noSpelling.message).toContain("not in normalized form");
+    expect(noSpelling.details).toEqual({ name: "me\u200Dmes.bso", normalized: undefined, provider: "viem" });
 
     await resolver.destroy({ log });
   });

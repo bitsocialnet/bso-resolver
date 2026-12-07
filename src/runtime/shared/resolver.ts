@@ -242,27 +242,27 @@ async function resolveWithClient({
   client,
   name,
   blockNumber,
-  log,
 }: {
   client: PublicClient;
   name: string;
   blockNumber?: bigint | undefined;
-  log: Logger;
 }): Promise<BsoResolveResult | undefined> {
   if (!isBsoName(name)) {
     throw new Error(`Unsupported TLD in "${name}". Only .bso names are supported.`);
   }
 
-  // A spelling that normalization would change is not the name: it has no
-  // record. Resolving it as the normalized name would let one name verify under
-  // many spellings, while every consumer compares names as exact strings.
+  // A spelling that normalization would change is not the name. Resolving it
+  // as the normalized name would let one name verify under many spellings,
+  // while every consumer compares names as exact strings. Callers test the
+  // spelling with normalize() first, as they test the TLD with canResolve().
   const normalized = normalizedSpellingOf(name);
   if (normalized !== name) {
-    log.trace(
-      `Not resolving ${JSON.stringify(name)}: it is not in normalized form` +
-        (normalized === undefined ? "" : ` (${JSON.stringify(normalized)})`)
+    const error = new Error(
+      `${JSON.stringify(name)} is not in normalized form` +
+        (normalized === undefined ? "." : `. Its normalized spelling is ${JSON.stringify(normalized)}.`)
     );
-    return undefined;
+    (error as any).details = { name, normalized };
+    throw error;
   }
 
   // The node is the namehash of the normalized name with the .bso suffix kept.
@@ -395,7 +395,7 @@ export abstract class BaseBsoResolver {
 
     try {
       return await withAbortSignal(
-        resolveWithClient({ client: this._client!, name, blockNumber, log }),
+        resolveWithClient({ client: this._client!, name, blockNumber }),
         combinedSignal
       );
     } catch (error) {

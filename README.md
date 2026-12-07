@@ -135,7 +135,7 @@ const resolver = new BsoResolver({
 
 Resolves a `.bso` name by reading its `bitsocial` TXT record from the BSIP-13 registry: the name is hashed with the `.bso` suffix kept (`node = namehash(name)`) and looked up with the registry's `text(node, "bitsocial")`. A name with any other TLD, or with no TLD, throws.
 
-The name must already be in normalized form (see [`normalize`](#resolvernormalize-name--string)). A spelling that normalization would change, such as `Example.bso`, `example.BSO` or a name with a soft hyphen, is not resolved as the normalized name: `resolve()` returns `undefined` for it without a network request, and logs the refusal at `trace` level. Consumers compare names as exact strings, so answering for a second spelling would let one name verify under several.
+The name must already be in normalized form (see [`normalize`](#resolvernormalize-name--string)). A spelling that normalization would change, such as `Example.bso`, `example.BSO` or a name with a soft hyphen, is not resolved as the normalized name: `resolve()` throws for it without a network request, and the error names the normalized spelling when there is one (`error.details.normalized`). Consumers compare names as exact strings, so answering for a second spelling would let one name verify under several. Test a name with `normalize()` before resolving it, the same way `canResolve()` tests the TLD.
 
 - **`name`** - The domain name to resolve (e.g. `"example.bso"`)
 - **`log`** - A `Logger` from `@pkcprotocol/pkc-logger`. pkc-js passes one tagged with the name being resolved. A failed resolve is logged at `trace` level. Logs and `error.details.provider` show only the provider's host, never the full URL (which often carries an API key). Throws `TypeError` if missing.
@@ -144,7 +144,7 @@ The name must already be in normalized form (see [`normalize`](#resolvernormaliz
 
 Returns a [`BsoResolveResult`](#return-type-bsoresolveresult), or `undefined` if not found.
 
-`undefined` specifically means that no `bitsocial` TXT record exists for `name`: the name is not in normalized form, or the lookup completed and the name is unregistered, expired or in its grace period, or it is registered but has no `bitsocial` text record set. Network/RPC failures and malformed TXT records throw rather than return `undefined`, so callers that need to distinguish "not found" from "lookup failed" should both `try/catch` and check for `result === undefined`.
+`undefined` specifically means the lookup completed successfully but no `bitsocial` TXT record exists for `name`: the name is unregistered, expired or in its grace period, or it is registered but has no `bitsocial` text record set. Network/RPC failures, malformed TXT records and names that are not in normalized form throw rather than return `undefined`, so callers that need to distinguish "not found" from "lookup failed" should both `try/catch` and check for `result === undefined`.
 
 TXT value format: `<ipnsPublicKey>[;key=value;other=value]` -> `{ publicKey, key, other }`
 
