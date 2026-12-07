@@ -144,10 +144,14 @@ describe(`BSIP-13 registry on ${BSO_REGISTRY.chain.name} (live)`, () => {
         expect(
           await resolver.resolve({ log, name: "3dcg-posting.bso", blockNumber: SEEDED_BLOCK })
         ).toEqual(RECORD_3DCG);
-        // A bare name defaults to .bso.
+        // A spelling that normalization would change is not resolved as the seeded name.
         expect(
-          await resolver.resolve({ log, name: "3dcg-posting", blockNumber: SEEDED_BLOCK })
-        ).toEqual(RECORD_3DCG);
+          await resolver.resolve({ log, name: "3DCG-posting.bso", blockNumber: SEEDED_BLOCK })
+        ).toBeUndefined();
+        // A bare name is not a .bso name.
+        await expect(
+          resolver.resolve({ log, name: "3dcg-posting", blockNumber: SEEDED_BLOCK })
+        ).rejects.toThrow("Unsupported TLD");
       }, ARCHIVE_PROVIDERS);
     });
 
