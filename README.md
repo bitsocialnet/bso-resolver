@@ -10,7 +10,7 @@ The registry is [`0x85085e9074542F7608D6B54F1151448f0f54b011`](https://etherscan
 npm install @bitsocial/bso-resolver
 ```
 
-With pkc-js, use `@pkcprotocol/pkc-js` 0.0.165 or newer (it passes the `log` that `resolve()` and `destroy()` require). Without pkc-js, also install the logger:
+With pkc-js, use `@pkcprotocol/pkc-js` 0.0.175 or newer: it passes the `log` that `resolve()` and `destroy()` require, and it tests a name with `normalize()` before resolving it. pkc-js 0.0.175 and later require `normalize()` of every name resolver, so they need this package at 0.3.0 or newer. Without pkc-js, also install the logger:
 
 ```bash
 npm install @pkcprotocol/pkc-logger

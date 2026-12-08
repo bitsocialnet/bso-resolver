@@ -6,6 +6,11 @@ test("BsoResolver structurally satisfies pkc-js NameResolverInterface", () => {
   expectTypeOf<BsoResolver>().toExtend<NameResolverInterface>();
 });
 
+test("pkc-js requires normalize() of a name resolver, so the check above covers it", () => {
+  expectTypeOf<Omit<BsoResolver, "normalize">>().not.toExtend<NameResolverInterface>();
+  expectTypeOf<BsoResolver["normalize"]>().toEqualTypeOf<NameResolverInterface["normalize"]>();
+});
+
 test("the Logger pkc-js passes is accepted as resolve()/destroy() log", () => {
   type ResolveLog = Parameters<BsoResolver["resolve"]>[0]["log"];
   type DestroyLog = Parameters<BsoResolver["destroy"]>[0]["log"];
