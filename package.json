@@ -49,7 +49,7 @@
     "release": "HUSKY=0 release-it --config config/.release-it.json"
   },
   "dependencies": {
-    "viem": "2.58.8"
+    "viem": "2.58.10"
   },
   "peerDependencies": {
     "@pkcprotocol/pkc-js": ">=0.0.175"
