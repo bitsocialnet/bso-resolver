@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.2](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.1...v0.3.2) (2026-12-08)
+
+### Bug Fixes
+
+* **deps:** bump viem to 2.58.10, which pins a patched ws ([#21](https://github.com/bitsocialnet/bso-resolver/issues/21)) ([e2a0c8a](https://github.com/bitsocialnet/bso-resolver/commit/e2a0c8aab2fe9ed716a4701c7d0063c2ce3f1ba5))
+
 ## [0.3.1](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.0...v0.3.1) (2026-12-08)
 
 ### Build System
