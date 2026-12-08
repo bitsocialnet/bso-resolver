@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.1](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.0...v0.3.1) (2026-12-08)
+
+### Build System
+
+* **deps:** require @pkcprotocol/pkc-js 0.0.175, which calls normalize() ([#20](https://github.com/bitsocialnet/bso-resolver/issues/20)) ([22ea463](https://github.com/bitsocialnet/bso-resolver/commit/22ea463c94552f0888d8a8aee753405ad9363306)), closes [pkcprotocol/pkc-js#673](https://github.com/pkcprotocol/pkc-js/issues/673)
+
 ## [0.3.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.2.0...v0.3.0) (2026-12-07)
 
 ### ⚠ BREAKING CHANGES
