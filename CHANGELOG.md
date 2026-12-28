@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.3.5](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.4...v0.3.5) (2026-12-28)
+
 ## [0.3.4](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.3...v0.3.4) (2026-12-28)
 
 ### Features
