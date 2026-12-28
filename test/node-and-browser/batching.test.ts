@@ -120,6 +120,39 @@ describe("BsoResolver multicall batching (real viem client)", () => {
     vi.unstubAllGlobals();
   });
 
+  it("splits large bursts at viem's public-RPC default without losing records", async () => {
+    const captured = stubRpc(ALL_RECORDS);
+    const resolver = new BsoResolver({ key: "bso-burst", provider: "https://rpc.batch.test" });
+    const results = await Promise.all(
+      Array.from({ length: 64 }, (_, i) => resolver.resolve({ log, name: ALL_NAMES[i % 3]! }))
+    );
+    expect(results.every((result) => result?.publicKey === VALID_PUBLIC_KEY)).toBe(true);
+    expect(captured.length).toBeGreaterThan(1);
+    expect(captured.map(decodedBatchCallCount).reduce((a, b) => a + b)).toBe(64);
+    for (const call of captured) {
+      const bytes = decodedBatchCalls(call).reduce((n, c) => n + (c.callData.length - 2) / 2, 0);
+      expect(bytes).toBeLessThanOrEqual(1024);
+    }
+    await resolver.destroy({ log });
+  });
+
+  it("sends one unbatched historical lookup while the rest keep batching", async () => {
+    const captured = stubRpc(ALL_RECORDS);
+    const resolver = new BsoResolver({ key: "bso-urgent", provider: "https://rpc.batch.test" });
+    const a = resolver.resolve({ log, name: "a.bso" });
+    const b = resolver.resolve({ log, name: "b.bso" });
+    const blockNumber = BSO_REGISTRY.deploymentBlock + 1n;
+    const c = await resolver.resolve({ log, name: "c.bso", batch: false, blockNumber });
+    expect(c).toEqual({ publicKey: VALID_PUBLIC_KEY });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.to.toLowerCase()).toBe(BSO_REGISTRY.address.toLowerCase());
+    expect(captured[0]!.block).toBe("0x" + blockNumber.toString(16));
+    await Promise.all([a, b]);
+    expect(captured).toHaveLength(2);
+    expect(decodedBatchCallCount(captured[1]!)).toBe(2);
+    await resolver.destroy({ log });
+  });
+
   it("coalesces concurrent resolves into a single aggregate3 eth_call", async () => {
     const captured = stubRpc(ALL_RECORDS);
     const resolver = new BsoResolver({

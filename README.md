@@ -120,7 +120,7 @@ Creates a resolver instance with a viem client. The client is lazily initialized
 
 - **`key`** - Unique identifier for this resolver instance (e.g. `` `bso-${new URL(chainProviderUrl).origin}` `` — `origin` keeps the scheme so `https://…` and `wss://…` to the same host don't collide)
 - **`provider`** - Either `"viem"` for the default public transport, or an HTTP(S) RPC URL or a Websocket RPC URL
-- **`batch`** (optional) - Multicall batching of concurrent resolves. Defaults to `{ wait: 200, batchSize: 100_000 }`. Pass `false` to disable, or an object to tune (see [Batching](#batching))
+- **`batch`** (optional) - Multicall batching of concurrent resolves. Defaults to `{ wait: 200, batchSize: 1024 }`. Pass `false` to disable, or an object to tune (see [Batching](#batching))
 
 ```ts
 const resolver = new BsoResolver({
@@ -131,7 +131,7 @@ const resolver = new BsoResolver({
 
 > **Caching is not handled here.** This module is a thin network wrapper. Callers (such as `pkc-js`) are responsible for caching resolution results. Every call to `resolve()` makes a fresh RPC request.
 
-#### `resolver.resolve({ name, log, blockNumber?, abortSignal? }): Promise<BsoResolveResult | undefined>`
+#### `resolver.resolve({ name, log, blockNumber?, abortSignal?, batch? }): Promise<BsoResolveResult | undefined>`
 
 Resolves a `.bso` name by reading its `bitsocial` TXT record from the BSIP-13 registry: the name is hashed with the `.bso` suffix kept (`node = namehash(name)`) and looked up with the registry's `text(node, "bitsocial")`. A name with any other TLD, or with no TLD, throws.
 
@@ -141,6 +141,7 @@ The name must already be in normalized form (see [`normalize`](#resolvernormaliz
 - **`log`** - A `Logger` from `@pkcprotocol/pkc-logger`. pkc-js passes one tagged with the name being resolved. A failed resolve is logged at `trace` level. Logs and `error.details.provider` show only the provider's host, never the full URL (which often carries an API key). Throws `TypeError` if missing.
 - **`blockNumber`** (optional) - `bigint` block number to pin the text-record read to a canonical historical block. When omitted, resolves at head (`'latest'`). Useful when independent verifiers must read the same registry state deterministically. Must be `>= 26527619`, the block the registry was deployed at. An older block reads a chain state where the registry does not exist, so the resolve throws instead of returning `undefined`. The provider must also keep state for that block: some free RPCs only serve recent blocks and reject the request, which also throws (see [Recommended chain providers](#recommended-chain-providers)).
 - **`abortSignal`** (optional) - Abort signal used to cancel an in-flight resolve
+- **`batch`** (optional) - Set to `false` to send just this lookup immediately, even when other calls are batched.
 
 Returns a [`BsoResolveResult`](#return-type-bsoresolveresult), or `undefined` if not found.
 
@@ -186,16 +187,16 @@ Aborts in-flight resolves, closes the WebSocket connection (if any), and release
 
 - **`log`** - A `Logger` from `@pkcprotocol/pkc-logger` (pkc-js passes one). A failure to close the WebSocket is logged at `error` level. Throws `TypeError` if missing.
 
-After `destroy()`, calling `resolve()` will throw.
+After `destroy()`, calling `resolve()` will throw, even if the resolver was never used. Shutdown does not wait for a pending WebSocket handshake. When the connection opens it is closed unless a replacement resolver for the same provider has already claimed it.
 
 ## Batching
 
 Concurrent `resolve()` calls on the same resolver instance are batched into a single `Multicall3.aggregate3` `eth_call` (via viem's client-level multicall batching). Public RPC endpoints rate-limit exactly the burst pattern that name resolution produces (many small `eth_call`s in a short window), so batching reduces the possibility of RPC throttling — on a production cold start it cut 63 RPC requests down to 6 with identical results.
 
-The default is `{ wait: 200, batchSize: 100_000 }`:
+The default is `{ wait: 200, batchSize: 1024 }`:
 
 - **`wait`** - Milliseconds to wait for more concurrent resolves before flushing the batch. Each resolve pays up to this much extra latency, which is acceptable because name resolution is a background path whose results are cached by the caller. Same semantics as viem's `batch.multicall.wait`.
-- **`batchSize`** - Maximum calldata size in bytes before a batch is split. Each resolve is ~500-600 bytes, so viem's default of 1024 would split after ~2 calls; the large default effectively means "never split". Same semantics as viem's `batch.multicall.batchSize`.
+- **`batchSize`** - Maximum combined inner calldata in bytes, excluding the multicall envelope. Each registry read uses 132 bytes. The default fits seven reads and keeps requests small on public RPCs. Raise it only after checking your provider’s limits.
 
 ```ts
 // Default: batch concurrent resolves within a 200ms window
@@ -206,6 +207,9 @@ new BsoResolver({ key, provider, batch: { wait: 0 } });
 
 // Disable batching: every resolve is an individual eth_call immediately
 new BsoResolver({ key, provider, batch: false });
+
+// Skip the wait just for an interactive lookup on a batched resolver
+await resolver.resolve({ name: "example.bso", log, batch: false });
 ```
 
 Notes:

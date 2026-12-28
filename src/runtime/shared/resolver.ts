@@ -1,5 +1,13 @@
 import type { Logger } from "@pkcprotocol/pkc-logger";
-import { createPublicClient, http, webSocket, type PublicClient } from "viem";
+import {
+  createPublicClient,
+  createTransport,
+  http,
+  RpcRequestError,
+  webSocket,
+  type PublicClient,
+  type Transport,
+} from "viem";
 import { mainnet } from "viem/chains";
 import { namehash, normalize } from "viem/ens";
 
@@ -82,14 +90,14 @@ export interface BsoResolverBatchOptions {
    *  viem's `batch.multicall.wait`. */
   wait?: number;
   /** Maximum calldata size (in bytes) of a batched call before it is split.
-   *  Same semantics as viem's `batch.multicall.batchSize`. Each resolve is
-   *  ~500-600 bytes, so viem's default of 1024 would split after ~2 calls. */
+   *  Counts the inner calldata, as in viem. The registry text call uses
+   *  132 bytes before the multicall envelope, so 1024 fits seven names. */
   batchSize?: number;
 }
 
 export const DEFAULT_BATCH_OPTIONS: Required<BsoResolverBatchOptions> = {
   wait: 200,
-  batchSize: 100_000,
+  batchSize: 1024,
 };
 
 export interface BsoResolverArgs {
@@ -208,24 +216,23 @@ function parseBitsocialTxtRecord(record: string): BsoResolveResult {
   return parsed;
 }
 
+// Takes a function rather than a promise so that an already-aborted signal
+// stops the work before it starts, instead of leaving it running unobserved.
 async function withAbortSignal<T>(
-  promise: Promise<T>,
+  start: () => Promise<T>,
   abortSignal?: AbortSignal
 ): Promise<T> {
   if (!abortSignal) {
-    return promise;
+    return start();
   }
 
   throwIfAborted(abortSignal);
-
-  return await new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      reject(createAbortError());
-    };
-
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
     abortSignal.addEventListener("abort", onAbort, { once: true });
-
-    promise.then(
+    // The transport can synchronously trigger cancellation during startup.
+    // Always observe its eventual result, including after an early abort.
+    start().then(
       (result) => {
         abortSignal.removeEventListener("abort", onAbort);
         resolve(result);
@@ -242,10 +249,12 @@ async function resolveWithClient({
   client,
   name,
   blockNumber,
+  batch,
 }: {
   client: PublicClient;
   name: string;
   blockNumber?: bigint | undefined;
+  batch?: false | undefined;
 }): Promise<BsoResolveResult | undefined> {
   if (!isBsoName(name)) {
     throw new Error(`Unsupported TLD in "${name}". Only .bso names are supported.`);
@@ -274,6 +283,9 @@ async function resolveWithClient({
       abi: registryTextAbi,
       functionName: "text",
       args: [node, BSO_TXT_RECORD_KEY],
+      // viem forwards the extra call options to call(). Keep this local to
+      // the request so concurrent background lookups retain their scheduler.
+      ...(batch === false ? { batch: false } : {}),
       ...(blockNumber !== undefined ? { blockNumber } : {}),
     });
 
@@ -303,6 +315,63 @@ async function resolveWithClient({
   }
 }
 
+// viem coalesces same-URL dials in one batch, even across a destroy and
+// immediate recreation. The first live request claims that client. A late
+// cleanup must neither close a replacement's socket nor open one of its own.
+const claimedSockets = new WeakSet<object>();
+function createWebSocketTransport(url: string, destroySignal: AbortSignal): Transport<"webSocket"> {
+  const transport = webSocket(url, { reconnect: false });
+  return (params) => {
+    const { config, value } = transport(params);
+    const getClient = () => value!.getRpcClient();
+    let connecting: ReturnType<typeof getClient> | undefined;
+    let active: Awaited<ReturnType<typeof getClient>> | undefined;
+
+    return createTransport(
+      {
+        ...config,
+        request: (async ({ method, params }) => {
+          throwIfAborted(destroySignal);
+          // A separate handshake can overwrite viem's URL cache. Keep using
+          // this resolver's own live socket until it actually disconnects.
+          if (!active || active.socket.readyState !== active.socket.OPEN) {
+            const pending = (connecting ??= getClient());
+            try {
+              const client = await pending;
+              throwIfAborted(destroySignal);
+              claimedSockets.add(client);
+              active = client;
+            } finally {
+              if (connecting === pending) connecting = undefined;
+            }
+          }
+          const body = { method, params };
+          const { error, result } = await active.requestAsync({ body, timeout: config.timeout });
+          if (error) throw new RpcRequestError({ body, error, url });
+          return result;
+        }) as typeof config.request,
+      },
+      {
+        ...value,
+        async closeResolverSocket() {
+          if (!connecting) {
+            active?.close();
+            return;
+          }
+          const client = await connecting;
+          // Let every promise in viem's connection batch deliver this handle
+          // before closing an unclaimed dial. destroy() never waits on it.
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (!claimedSockets.has(client)) {
+            claimedSockets.add(client);
+            client.close();
+          }
+        },
+      }
+    );
+  };
+}
+
 class ResolverRuntimeImpl implements ResolverRuntime {
   createClient(
     provider: string,
@@ -313,8 +382,9 @@ class ResolverRuntimeImpl implements ResolverRuntime {
     let transport;
 
     if (url && isWebSocketUrl(url)) {
-      transport = webSocket(url, { reconnect: false });
+      transport = createWebSocketTransport(url, destroySignal);
     } else {
+      // viem 2.58.10 combines this signal with its per-request timeout.
       transport = http(url, { fetchOptions: { signal: destroySignal } });
     }
 
@@ -344,7 +414,6 @@ export abstract class BaseBsoResolver {
   private readonly batch: false | BsoResolverBatchOptions | undefined;
   private readonly _destroyController = new AbortController();
   private _client: PublicClient | null = null;
-  private _initialized = false;
   private _destroyed = false;
 
   protected constructor({ key, provider, batch }: BsoResolverArgs, runtime: ResolverRuntime) {
@@ -368,11 +437,14 @@ export abstract class BaseBsoResolver {
     name,
     blockNumber,
     abortSignal,
+    batch,
     log,
   }: {
     name: string;
     blockNumber?: bigint;
     abortSignal?: AbortSignal;
+    /** Send this lookup immediately, leaving concurrent calls batched. */
+    batch?: false;
     log: Logger;
   }): Promise<BsoResolveResult | undefined> {
     assertLog(log, "resolve()");
@@ -380,13 +452,13 @@ export abstract class BaseBsoResolver {
       throw new Error("Cannot resolve after destroy() has been called.");
     }
 
-    if (!this._initialized) {
+    throwIfAborted(abortSignal);
+    if (!this._client) {
       this._client = this.runtime.createClient(
         this.provider,
         this._destroyController.signal,
         this.batch
       );
-      this._initialized = true;
     }
 
     const combinedSignal = abortSignal
@@ -395,7 +467,7 @@ export abstract class BaseBsoResolver {
 
     try {
       return await withAbortSignal(
-        resolveWithClient({ client: this._client!, name, blockNumber }),
+        () => resolveWithClient({ client: this._client!, name, blockNumber, batch }),
         combinedSignal
       );
     } catch (error) {
@@ -412,24 +484,26 @@ export abstract class BaseBsoResolver {
   async destroy(opts: { log: Logger }): Promise<void> {
     const log = opts?.log;
     assertLog(log, "destroy()");
-    if (!this._initialized || this._destroyed) return;
+    if (this._destroyed) return;
     this._destroyed = true;
 
     // Abort all in-flight resolves and cancel HTTP fetches via transport signal
     this._destroyController.abort();
 
-    // Close WebSocket connection if applicable
-    try {
-      if (this._client?.transport?.type === "webSocket") {
-        const rpcClient = await (this._client.transport as any).getRpcClient();
-        rpcClient.close();
-      }
-    } catch (error) {
-      log.error(
-        `Failed to close WebSocket for provider "${providerHost(this.provider)}": ${errorSummary(error)}`
-      );
+    // A provider can stay silent during connect. Close that socket as soon as
+    // it opens, without blocking destroy() or letting a retry send on it.
+    const transport = this._client?.transport;
+    if (
+      transport?.type === "webSocket" &&
+      "closeResolverSocket" in transport &&
+      typeof transport.closeResolverSocket === "function"
+    ) {
+      void transport.closeResolverSocket().catch((error: unknown) => {
+        log.error(
+          `Failed to close WebSocket for provider "${providerHost(this.provider)}": ${errorSummary(error)}`
+        );
+      });
     }
-
     this._client = null;
   }
 }

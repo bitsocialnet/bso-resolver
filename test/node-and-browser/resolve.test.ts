@@ -5,7 +5,9 @@ vi.mock("viem", () => ({
   createPublicClient: vi.fn(() => ({
     readContract: vi.fn(),
   })),
+  createTransport: vi.fn(),
   http: vi.fn(() => "mock-http-transport"),
+  RpcRequestError: class RpcRequestError extends Error {},
   webSocket: vi.fn(() => "mock-ws-transport"),
 }));
 
@@ -391,7 +393,7 @@ describe("BsoResolver", () => {
 
     expect(createPublicClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        batch: { multicall: { wait: 200, batchSize: 100_000 } },
+        batch: { multicall: { wait: 200, batchSize: 1024 } },
       })
     );
 
@@ -412,7 +414,7 @@ describe("BsoResolver", () => {
 
     expect(createPublicClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        batch: { multicall: { wait: 0, batchSize: 100_000 } },
+        batch: { multicall: { wait: 0, batchSize: 1024 } },
       })
     );
 
@@ -491,6 +493,46 @@ describe("BsoResolver abort and destroy", () => {
     await resolver.destroy({ log });
   });
 
+  it("does not start the lookup for a pre-aborted signal", async () => {
+    (createPublicClient as Mock).mockImplementation(() => ({
+      readContract: vi.fn().mockRejectedValue(new Error("RPC error")),
+    }));
+
+    const controller = new AbortController();
+    controller.abort();
+
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+
+    await expect(
+      resolver.resolve({
+        log,
+        name: "example.bso",
+        abortSignal: controller.signal,
+      })
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // A started lookup would send an eth_call and, when it fails, leave a
+    // rejection nobody handles.
+    expect(createPublicClient).not.toHaveBeenCalled();
+
+    await resolver.destroy({ log });
+  });
+
+  it("observes an abort during the synchronous start of the lookup", async () => {
+    const controller = new AbortController();
+    (createPublicClient as Mock).mockImplementation(() => ({
+      readContract: vi.fn(async () => {
+        controller.abort();
+        return VALID_PUBLIC_KEY;
+      }),
+    }));
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+    await expect(
+      resolver.resolve({ name: "example.bso", log, abortSignal: controller.signal })
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await resolver.destroy({ log });
+  });
+
   it("rejects with AbortError when aborted during in-flight resolution", async () => {
     (createPublicClient as Mock).mockImplementation(() => ({
       readContract: vi.fn(
@@ -538,84 +580,8 @@ describe("BsoResolver abort and destroy", () => {
     await expect(pending2).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("destroy() closes WebSocket connection", async () => {
-    const mockClose = vi.fn();
-    const mockRpcClient = { close: mockClose };
-
-    (createPublicClient as Mock).mockImplementation(() => ({
-      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
-      transport: {
-        type: "webSocket",
-        getRpcClient: vi.fn().mockResolvedValue(mockRpcClient),
-      },
-    }));
-
-    const resolver = new BsoResolver({ key: "bso-ws", provider: "wss://rpc.example.com" });
-    await resolver.resolve({ log, name: "example.bso" });
-
-    await resolver.destroy({ log });
-
-    expect(mockClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("destroy() swallows getRpcClient() rejection and still completes", async () => {
-    (createPublicClient as Mock).mockImplementation(() => ({
-      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
-      transport: {
-        type: "webSocket",
-        getRpcClient: vi.fn().mockRejectedValue(new Error("WebSocket already closed")),
-      },
-    }));
-
-    const resolver = new BsoResolver({ key: "bso-ws", provider: "wss://rpc.example.com" });
-    await resolver.resolve({ log, name: "example.bso" });
-
-    await resolver.destroy({ log });
-
-    await expect(
-      resolver.resolve({ log, name: "example.bso" })
-    ).rejects.toThrow("Cannot resolve after destroy() has been called.");
-  });
-
-  it("destroy() swallows WebSocket close() throws and still completes", async () => {
-    (createPublicClient as Mock).mockImplementation(() => ({
-      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
-      transport: {
-        type: "webSocket",
-        getRpcClient: vi.fn().mockResolvedValue({
-          close: vi.fn(() => { throw new Error("close failed"); }),
-        }),
-      },
-    }));
-
-    const resolver = new BsoResolver({ key: "bso-ws", provider: "wss://rpc.example.com" });
-    await resolver.resolve({ log, name: "example.bso" });
-
-    await resolver.destroy({ log });
-
-    await expect(
-      resolver.resolve({ log, name: "example.bso" })
-    ).rejects.toThrow("Cannot resolve after destroy() has been called.");
-  });
-
-  it("passes destroy signal to http() transport fetchOptions", async () => {
-    (createPublicClient as Mock).mockImplementation(() => ({
-      readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
-    }));
-
-    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
-    await resolver.resolve({ log, name: "example.bso" });
-
-    // Capture the signal passed to http()
-    const httpCall = (http as Mock).mock.calls[0];
-    const signal = httpCall[1]?.fetchOptions?.signal;
-    expect(signal).toBeInstanceOf(AbortSignal);
-    expect(signal.aborted).toBe(false);
-
-    await resolver.destroy({ log });
-
-    expect(signal.aborted).toBe(true);
-  });
+  // The real viem client exercises destroy and timeout signals in
+  // http-transport.test.ts and websocket-transport.test.ts.
 });
 
 describe("BsoResolver lifecycle", () => {
@@ -647,9 +613,19 @@ describe("BsoResolver lifecycle", () => {
     await resolver.destroy({ log }); // should not throw
   });
 
-  it("destroy() is a no-op if resolve() was never called", async () => {
+  it("destroy() does not initialize an unused transport", async () => {
     const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
     await resolver.destroy({ log }); // should not throw
+  });
+
+  it("throws on resolve() after destroy() even if resolve() was never called before", async () => {
+    const resolver = new BsoResolver({ key: "bso-viem", provider: "viem" });
+    await resolver.destroy({ log });
+
+    await expect(
+      resolver.resolve({ log, name: "example.bso" })
+    ).rejects.toThrow("Cannot resolve after destroy() has been called.");
+    expect(createPublicClient).not.toHaveBeenCalled();
   });
 
   it("canResolve works without initialization", () => {
@@ -765,7 +741,7 @@ describe("BsoResolver logging through the passed log", () => {
       readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
       transport: {
         type: "webSocket",
-        getRpcClient: vi.fn().mockRejectedValue(viemLikeError(KEYED_WS)),
+        closeResolverSocket: vi.fn().mockRejectedValue(viemLikeError(KEYED_WS)),
       },
     }));
     const resolver = new BsoResolver({ key: "bso-ws", provider: KEYED_WS });
@@ -806,7 +782,7 @@ describe("BsoResolver logging through the passed log", () => {
       transport: {
         type: "webSocket",
         // Chromium's message when `new WebSocket(url)` gets an invalid URL
-        getRpcClient: vi
+        closeResolverSocket: vi
           .fn()
           .mockRejectedValue(
             new SyntaxError(`Failed to construct 'WebSocket': The URL '${badPort}' is invalid.`)
@@ -827,7 +803,7 @@ describe("BsoResolver logging through the passed log", () => {
       readContract: vi.fn().mockResolvedValue(VALID_PUBLIC_KEY),
       transport: {
         type: "webSocket",
-        getRpcClient: vi.fn().mockRejectedValue(new Error(`socket ${KEYED_WS} already closed`)),
+        closeResolverSocket: vi.fn().mockRejectedValue(new Error(`socket ${KEYED_WS} already closed`)),
       },
     }));
     const resolver = new BsoResolver({ key: "bso-ws", provider: KEYED_WS });
