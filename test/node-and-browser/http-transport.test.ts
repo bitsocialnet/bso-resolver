@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { BsoResolver } from "@bitsocial/bso-resolver";
+import { createTestLog } from "../test-log.js";
+
+const log = createTestLog();
 
 // Uses the real viem client against a stubbed fetch that never answers: each
 // request settles only when the signal fetch receives is aborted, like a
@@ -35,7 +38,7 @@ describe("BsoResolver HTTP transport (real viem client)", () => {
     const resolver = new BsoResolver({ key: "bso-http", provider: "https://rpc.silent.test" });
 
     let outcome: unknown = "pending";
-    resolver.resolve({ name: "example.bso" }).then(
+    resolver.resolve({ log, name: "example.bso" }).then(
       (result) => { outcome = result; },
       (error) => { outcome = error; }
     );
@@ -49,7 +52,7 @@ describe("BsoResolver HTTP transport (real viem client)", () => {
     expect(outcome).toBeInstanceOf(Error);
     expect((outcome as Error).message).toContain("The request took too long to respond.");
 
-    await resolver.destroy();
+    await resolver.destroy({ log });
   });
 
   it("destroy() aborts an in-flight request", async () => {
@@ -60,11 +63,11 @@ describe("BsoResolver HTTP transport (real viem client)", () => {
       batch: false,
     });
 
-    const pending = resolver.resolve({ name: "example.bso" });
+    const pending = resolver.resolve({ log, name: "example.bso" });
     await vi.waitFor(() => expect(signals).toHaveLength(1));
     expect(signals[0]!.aborted).toBe(false);
 
-    await resolver.destroy();
+    await resolver.destroy({ log });
 
     expect(signals[0]!.aborted).toBe(true);
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });

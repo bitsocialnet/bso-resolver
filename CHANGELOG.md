@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.3.3](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.2...v0.3.3) (2026-12-19)
+
+## [0.3.2](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.1...v0.3.2) (2026-12-08)
+
+### Bug Fixes
+
+* **deps:** bump viem to 2.58.10, which pins a patched ws ([#21](https://github.com/bitsocialnet/bso-resolver/issues/21)) ([e2a0c8a](https://github.com/bitsocialnet/bso-resolver/commit/e2a0c8aab2fe9ed716a4701c7d0063c2ce3f1ba5))
+
+## [0.3.1](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.0...v0.3.1) (2026-12-08)
+
+### Build System
+
+* **deps:** require @pkcprotocol/pkc-js 0.0.175, which calls normalize() ([#20](https://github.com/bitsocialnet/bso-resolver/issues/20)) ([22ea463](https://github.com/bitsocialnet/bso-resolver/commit/22ea463c94552f0888d8a8aee753405ad9363306)), closes [pkcprotocol/pkc-js#673](https://github.com/pkcprotocol/pkc-js/issues/673)
+
+## [0.3.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.2.0...v0.3.0) (2026-12-07)
+
+### ⚠ BREAKING CHANGES
+
+* **resolve:** resolve() no longer resolves a name that is not already in
+normalized form (for example "Example.bso"), and no longer adds ".bso" to a
+name with no TLD.
+
+* test(live): a bare name and a non-normalized spelling no longer resolve
+
+* fix(resolve): throw for a name that is not in normalized form
+
+Returning undefined made a wrong spelling look like an unregistered name.
+Bad input now throws, as an unsupported TLD does, and the error names the
+normalized spelling. Callers test a name with normalize() before resolving it.
+
+### Bug Fixes
+
+* **resolve:** refuse a name that is not in normalized form, add normalize() ([#19](https://github.com/bitsocialnet/bso-resolver/issues/19)) ([beea1d1](https://github.com/bitsocialnet/bso-resolver/commit/beea1d1cda75b3514eebae8196bd7f49af12995b)), closes [pkcprotocol/pkc-js#673](https://github.com/pkcprotocol/pkc-js/issues/673)
+
+## [0.2.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.1.0...v0.2.0) (2026-11-30)
+
+### ⚠ BREAKING CHANGES
+
+* **resolve:** only .bso names are resolved. A .eth name, or any
+other TLD, makes canResolve() return false and resolve() throw. Names
+are no longer looked up in ENS.
+
+### Features
+
+* **resolve:** resolve .bso names from the BSIP-13 registry ([#15](https://github.com/bitsocialnet/bso-resolver/issues/15)) ([4804161](https://github.com/bitsocialnet/bso-resolver/commit/4804161f77b3c3768a66c674be15ea57f75edf39))
+
+## [0.1.0](https://github.com/bitsocialnet/bso-resolver/compare/v0.0.12...v0.1.0) (2026-11-27)
+
+### ⚠ BREAKING CHANGES
+
+* **logger:** resolve() and destroy() require a `log` (a pkc-logger Logger). Use @pkcprotocol/pkc-js 0.0.165 or newer; standalone callers pass Logger({ namespace }) from @pkcprotocol/pkc-logger. `error.details.provider` is now the provider's host, not its full URL.
+
+### Features
+
+* **logger:** log only through the log pkc-js passes ([#18](https://github.com/bitsocialnet/bso-resolver/issues/18)), closes [pkcprotocol/pkc-js#626](https://github.com/pkcprotocol/pkc-js/issues/626) [#10](https://github.com/bitsocialnet/bso-resolver/issues/10)
+
+## [0.0.12](https://github.com/bitsocialnet/bso-resolver/compare/v0.0.11...v0.0.12) (2026-11-26)
+
+### Bug Fixes
+
+* **deps:** upgrade @pkcprotocol/pkc-js 0.0.22 -> 0.0.163 ([#16](https://github.com/bitsocialnet/bso-resolver/issues/16)) ([bacb3f2](https://github.com/bitsocialnet/bso-resolver/commit/bacb3f2137d30b54a30bbac7539563056fce212a))
+
 ## [0.0.11](https://github.com/bitsocialnet/bso-resolver/compare/v0.0.10...v0.0.11) (2026-10-18)
 
 ## [0.0.10](https://github.com/bitsocialnet/bso-resolver/compare/v0.0.9...v0.0.10) (2026-07-14)

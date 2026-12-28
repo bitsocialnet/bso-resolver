@@ -1,6 +1,6 @@
 {
   "name": "@bitsocial/bso-resolver",
-  "version": "0.0.11",
+  "version": "0.3.3",
   "type": "module",
   "license": "GPL-3.0-or-later",
   "engines": {
@@ -38,22 +38,32 @@
     "build": "tsup",
     "pretest": "npm run build",
     "test": "vitest run",
+    "pretest:live": "npm run build",
+    "test:live": "vitest run --config vitest.live.config.ts",
     "test:browser": "vitest run --project browser",
     "test:browser:install": "playwright install chromium firefox",
     "test:browser:watch": "vitest --project browser",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "prepare": "husky && tsup",
     "release": "HUSKY=0 release-it --config config/.release-it.json"
   },
   "dependencies": {
-    "@pkcprotocol/pkc-logger": "0.1.0",
-    "viem": "2.55.1"
+    "viem": "2.58.10"
+  },
+  "peerDependencies": {
+    "@pkcprotocol/pkc-js": ">=0.0.175"
+  },
+  "peerDependenciesMeta": {
+    "@pkcprotocol/pkc-js": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@commitlint/cli": "20.4.3",
     "@commitlint/config-conventional": "20.4.3",
-    "@pkcprotocol/pkc-js": "0.0.22",
+    "@pkcprotocol/pkc-js": "0.0.194",
+    "@pkcprotocol/pkc-logger": "0.3.1",
     "@release-it/conventional-changelog": "10.0.5",
     "@vitest/browser-playwright": "4.1.12",
     "commitizen": "4.3.2",
@@ -72,16 +82,21 @@
   },
   "overrides": {
     "@pkcprotocol/pkc-js": {
-      "@libp2p/gossipsub": "16.0.5",
-      "probe-image-size": "7.4.0",
-      "uuid@13": "13.0.1"
+      "probe-image-size": "7.5.0"
     },
     "get-uri": {
-      "basic-ftp": "6.2.3"
+      "basic-ftp": "6.2.8"
     },
     "protobufjs": "7.6.6",
     "release-it": {
-      "undici": "6.29.1"
-    }
+      "undici": "6.29.1",
+      "semver": "7.8.6"
+    },
+    "cross-spawn@7": "7.1.2",
+    "axios@1": "1.23.0",
+    "semver@7": "7.8.6",
+    "es-toolkit@1": "1.54.0",
+    "vite@8": "8.4.6",
+    "terser@5": "5.51.4"
   }
 }

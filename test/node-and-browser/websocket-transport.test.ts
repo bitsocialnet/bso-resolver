@@ -1,31 +1,15 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { encodeFunctionResult, type Hex } from "viem";
 import { BsoResolver } from "@bitsocial/bso-resolver";
+import { createTestLog } from "../test-log.js";
+
+const log = createTestLog();
 
 // Uses the real viem client against a fake platform WebSocket (viem loads it
 // through isows, which picks up the global WebSocket on first use), so tests
 // can drive connects, server-side closes and destroy() deterministically.
 
 const VALID_PUBLIC_KEY = "12D3KooWN5rLmRJ8fWMwTtkDN7w2RgPPGRM4mtWTnfbjpi1Sh7zR";
-const RESOLVER_ADDRESS = "0x231b0ee14048e9dccd1d247744d114a4eb5e8e63";
-
-// ENS universal resolver function used by viem's getEnsText (viem >= 2.23)
-const universalResolverResolveAbi = [
-  {
-    name: "resolveWithGateways",
-    type: "function",
-    stateMutability: "view",
-    inputs: [
-      { name: "name", type: "bytes" },
-      { name: "data", type: "bytes" },
-      { name: "gateways", type: "string[]" },
-    ],
-    outputs: [
-      { name: "", type: "bytes" },
-      { name: "address", type: "address" },
-    ],
-  },
-] as const;
 
 const textResolverAbi = [
   {
@@ -40,16 +24,11 @@ const textResolverAbi = [
   },
 ] as const;
 
-function encodeUniversalResolverResult(txtValue: string): Hex {
-  const textResult = encodeFunctionResult({
+function encodeRegistryResult(txtValue: string): Hex {
+  return encodeFunctionResult({
     abi: textResolverAbi,
     functionName: "text",
     result: txtValue,
-  });
-  return encodeFunctionResult({
-    abi: universalResolverResolveAbi,
-    functionName: "resolveWithGateways",
-    result: [textResult, RESOLVER_ADDRESS],
   });
 }
 
@@ -98,7 +77,7 @@ class FakeWebSocket extends EventTarget {
     const response = JSON.stringify({
       jsonrpc: "2.0",
       id: body.id,
-      result: encodeUniversalResolverResult(VALID_PUBLIC_KEY),
+      result: encodeRegistryResult(VALID_PUBLIC_KEY),
     });
     setTimeout(() => {
       if (this.readyState !== FakeWebSocket.OPEN) return;
@@ -152,29 +131,29 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
   it("resolves over a WebSocket and closes it on destroy()", async () => {
     const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
 
-    await expect(resolver.resolve({ name: "example.bso" })).resolves.toEqual({
+    await expect(resolver.resolve({ log, name: "example.bso" })).resolves.toEqual({
       publicKey: VALID_PUBLIC_KEY,
     });
     expect(FakeWebSocket.instances).toHaveLength(1);
     const [socket] = FakeWebSocket.instances;
     expect(socket!.ethCalls).toHaveLength(1);
 
-    await resolver.destroy();
+    await resolver.destroy({ log });
 
     await vi.waitFor(() => expect(socket!.readyState).toBe(FakeWebSocket.CLOSED));
   });
 
   it("destroy() completes when closing the socket throws", async () => {
     const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
-    await resolver.resolve({ name: "example.bso" });
+    await resolver.resolve({ log, name: "example.bso" });
     const [socket] = FakeWebSocket.instances;
     socket!.close = () => {
       throw new Error("close failed");
     };
 
-    await expect(resolver.destroy()).resolves.toBeUndefined();
+    await expect(resolver.destroy({ log })).resolves.toBeUndefined();
     await expect(
-      resolver.resolve({ name: "example.bso" })
+      resolver.resolve({ log, name: "example.bso" })
     ).rejects.toThrow("Cannot resolve after destroy() has been called.");
   });
 
@@ -182,10 +161,10 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     FakeWebSocket.answer = false;
     const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
 
-    const pending = resolver.resolve({ name: "example.bso" });
+    const pending = resolver.resolve({ log, name: "example.bso" });
     await vi.waitFor(() => expect(FakeWebSocket.instances[0]?.ethCalls).toHaveLength(1));
 
-    await resolver.destroy();
+    await resolver.destroy({ log });
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 
     // Longer than viem's first retry delay (150ms)
@@ -201,8 +180,8 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
       batch: { wait: 100 },
     });
 
-    const pending = resolver.resolve({ name: "example.bso" });
-    await resolver.destroy();
+    const pending = resolver.resolve({ log, name: "example.bso" });
+    await resolver.destroy({ log });
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 
     // Longer than the batch window
@@ -214,11 +193,11 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     FakeWebSocket.autoOpen = false;
     const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
 
-    const pending = resolver.resolve({ name: "example.bso" });
+    const pending = resolver.resolve({ log, name: "example.bso" });
     await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     const outcome = await Promise.race([
-      resolver.destroy().then(() => "destroyed"),
+      resolver.destroy({ log }).then(() => "destroyed"),
       sleep(500).then(() => "still waiting"),
     ]);
     expect(outcome).toBe("destroyed");
@@ -231,61 +210,37 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     expect(socket!.ethCalls).toHaveLength(0);
   });
 
-  it("sends on its own socket when an earlier resolver on the same URL finishes connecting late", async () => {
-    // viem caches one socket client per URL. A connect that the destroyed
-    // resolver A started finishes after B's, takes over that cache entry and is
-    // then closed, which empties it. B must keep using the socket it connected.
-    const provider = uniqueProvider();
-    FakeWebSocket.autoOpen = false;
-
-    const resolverA = new BsoResolver({ key: "bso-ws", provider, batch: false });
-    const pendingA = resolverA.resolve({ name: "a.bso" });
-    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    await resolverA.destroy();
-    await expect(pendingA).rejects.toMatchObject({ name: "AbortError" });
-
-    const resolverB = new BsoResolver({ key: "bso-ws", provider, batch: false });
-    const pendingB = resolverB.resolve({ name: "b.bso" });
-    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
-    const [socketA, socketB] = FakeWebSocket.instances;
-
-    socketB!.open();
-    await expect(pendingB).resolves.toEqual({ publicKey: VALID_PUBLIC_KEY });
-
-    socketA!.open();
-    await vi.waitFor(() => expect(socketA!.readyState).toBe(FakeWebSocket.CLOSED));
-
-    FakeWebSocket.autoOpen = true;
-    await expect(resolverB.resolve({ name: "c.bso" })).resolves.toEqual({
-      publicKey: VALID_PUBLIC_KEY,
-    });
-
-    await resolverB.destroy();
+  it("reconnects once for concurrent requests after a dropped socket", async () => {
+    const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
+    await resolver.resolve({ log, name: "a.bso" });
+    FakeWebSocket.instances[0]!.drop();
+    const results = await Promise.all(["b.bso", "c.bso"].map((name) =>
+      resolver.resolve({ log, name })
+    ));
+    expect(results).toEqual([{ publicKey: VALID_PUBLIC_KEY }, { publicKey: VALID_PUBLIC_KEY }]);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[1]!.ethCalls).toHaveLength(2);
+    await resolver.destroy({ log });
     await vi.waitFor(() =>
-      expect(FakeWebSocket.instances.map((socket) => socket.readyState)).toEqual([
-        FakeWebSocket.CLOSED,
-        FakeWebSocket.CLOSED,
-      ])
+      expect(FakeWebSocket.instances[1]!.readyState).toBe(FakeWebSocket.CLOSED)
     );
-    expect(socketA!.ethCalls).toHaveLength(0);
-    expect(socketB!.ethCalls).toHaveLength(2);
   });
 
   it("opens a new socket on the next resolve after the server closes the connection", async () => {
     const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
-    await expect(resolver.resolve({ name: "a.bso" })).resolves.toEqual({
+    await expect(resolver.resolve({ log, name: "a.bso" })).resolves.toEqual({
       publicKey: VALID_PUBLIC_KEY,
     });
 
     FakeWebSocket.instances[0]!.drop();
 
-    await expect(resolver.resolve({ name: "b.bso" })).resolves.toEqual({
+    await expect(resolver.resolve({ log, name: "b.bso" })).resolves.toEqual({
       publicKey: VALID_PUBLIC_KEY,
     });
     expect(FakeWebSocket.instances).toHaveLength(2);
     expect(FakeWebSocket.instances[1]!.ethCalls).toHaveLength(1);
 
-    await resolver.destroy();
+    await resolver.destroy({ log });
     await vi.waitFor(() =>
       expect(FakeWebSocket.instances[1]!.readyState).toBe(FakeWebSocket.CLOSED)
     );

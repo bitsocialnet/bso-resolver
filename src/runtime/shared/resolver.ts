@@ -1,5 +1,4 @@
-import Logger from "@pkcprotocol/pkc-logger";
-import type { NameResolverInterface } from "@pkcprotocol/pkc-js";
+import type { Logger } from "@pkcprotocol/pkc-logger";
 import {
   createPublicClient,
   createTransport,
@@ -10,9 +9,71 @@ import {
   type Transport,
 } from "viem";
 import { mainnet } from "viem/chains";
-import { normalize } from "viem/ens";
+import { namehash, normalize } from "viem/ens";
 
-const log = Logger("bitsocial:bso-resolver");
+/** Host of a provider for logs and errors. The full URL often carries an API
+ *  key in its path or query, which must not end up in a log buffer. */
+export function providerHost(provider: string): string {
+  if (provider === "viem") return provider;
+  try {
+    return new URL(provider).host || "<invalid provider url>";
+  } catch {
+    return "<invalid provider url>";
+  }
+}
+
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi;
+
+/** Error summary for logs. Prefers viem's `shortMessage` (its `message` embeds
+ *  the request URL), and reduces any URL left in the text to its host, since
+ *  other errors (native fetch, WebSocket) may embed a URL that carries an API
+ *  key. */
+function errorSummary(error: unknown): string {
+  let text: string;
+  if (error instanceof Error) {
+    const shortMessage = (error as { shortMessage?: unknown }).shortMessage;
+    text = typeof shortMessage === "string" ? shortMessage : error.message;
+  } else {
+    text = String(error);
+  }
+  return text.replace(URL_IN_TEXT, (url) => providerHost(url));
+}
+
+function assertLog(log: unknown, method: string): asserts log is Logger {
+  if (!log || (typeof log !== "object" && typeof log !== "function")) {
+    throw new TypeError(`${method}: "log" is required`);
+  }
+}
+
+/** The BSIP-13 `.bso` registry every resolver reads from, on Ethereum mainnet.
+ *  A protocol-level constant, not configurable: all clients must read the same
+ *  contract. */
+export const BSO_REGISTRY: {
+  readonly chain: typeof mainnet;
+  readonly address: `0x${string}`;
+  readonly deploymentBlock: bigint;
+} = {
+  chain: mainnet,
+  address: "0x85085e9074542F7608D6B54F1151448f0f54b011",
+  /** Block the registry was deployed at. A `blockNumber` below this reads a
+   *  chain state where the registry does not exist yet, so the resolve throws. */
+  deploymentBlock: 26_527_619n,
+};
+
+const BSO_TXT_RECORD_KEY = "bitsocial";
+
+const registryTextAbi = [
+  {
+    name: "text",
+    type: "function",
+    stateMutability: "view",
+    inputs: [
+      { name: "node", type: "bytes32" },
+      { name: "key", type: "string" },
+    ],
+    outputs: [{ name: "", type: "string" }],
+  },
+] as const;
 
 export interface CanResolveBsoArgs {
   name: string;
@@ -29,14 +90,14 @@ export interface BsoResolverBatchOptions {
    *  viem's `batch.multicall.wait`. */
   wait?: number;
   /** Maximum calldata size (in bytes) of a batched call before it is split.
-   *  Same semantics as viem's `batch.multicall.batchSize`. Each resolve is
-   *  ~500-600 bytes, so viem's default of 1024 would split after ~2 calls. */
+   *  Counts the inner calldata, as in viem. The registry text call uses
+   *  132 bytes before the multicall envelope, so 1024 fits seven names. */
   batchSize?: number;
 }
 
 export const DEFAULT_BATCH_OPTIONS: Required<BsoResolverBatchOptions> = {
   wait: 200,
-  batchSize: 100_000,
+  batchSize: 1024,
 };
 
 export interface BsoResolverArgs {
@@ -56,13 +117,25 @@ export interface ResolverRuntime {
   ): PublicClient;
 }
 
-export function isBsoAliasDomain(address: string): boolean {
-  const lower = address.toLowerCase();
-  return lower.endsWith(".eth") || lower.endsWith(".bso");
+export function isBsoName(name: string): boolean {
+  return name.toLowerCase().endsWith(".bso");
 }
 
-export function normalizeBsoAliasDomain(address: string): string {
-  return address.endsWith(".bso") ? address.slice(0, -4) + ".eth" : address;
+/** The one spelling of a `.bso` name: ENSIP-15 normalization, the same as ENS.
+ *  Returns the name unchanged when it is already normalized, and throws when
+ *  the name has no normalized spelling (a disallowed character, for example).
+ *  A name is valid only when `normalizeBsoName({ name }) === name`. */
+export function normalizeBsoName({ name }: { name: string }): string {
+  return normalize(name);
+}
+
+/** The normalized spelling of `name`, or `undefined` when it has none. */
+function normalizedSpellingOf(name: string): string | undefined {
+  try {
+    return normalizeBsoName({ name });
+  } catch {
+    return undefined;
+  }
 }
 
 function createAbortError(): Error {
@@ -154,16 +227,12 @@ async function withAbortSignal<T>(
   }
 
   throwIfAborted(abortSignal);
-  const promise = start();
-
-  return await new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      reject(createAbortError());
-    };
-
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
     abortSignal.addEventListener("abort", onAbort, { once: true });
-
-    promise.then(
+    // The transport can synchronously trigger cancellation during startup.
+    // Always observe its eventual result, including after an early abort.
+    start().then(
       (result) => {
         abortSignal.removeEventListener("abort", onAbort);
         resolve(result);
@@ -180,129 +249,109 @@ async function resolveWithClient({
   client,
   name,
   blockNumber,
+  batch,
 }: {
   client: PublicClient;
   name: string;
   blockNumber?: bigint | undefined;
+  batch?: false | undefined;
 }): Promise<BsoResolveResult | undefined> {
-  const resolvedName = name.includes(".") ? name : `${name}.bso`;
-
-  if (!isBsoAliasDomain(resolvedName)) {
-    throw new Error(`Unsupported TLD in "${name}". Only .bso and .eth domains are supported.`);
+  if (!isBsoName(name)) {
+    throw new Error(`Unsupported TLD in "${name}". Only .bso names are supported.`);
   }
 
-  const ethName = normalizeBsoAliasDomain(resolvedName);
-  const normalized = normalize(ethName);
+  // A spelling that normalization would change is not the name. Resolving it
+  // as the normalized name would let one name verify under many spellings,
+  // while every consumer compares names as exact strings. Callers test the
+  // spelling with normalize() first, as they test the TLD with canResolve().
+  const normalized = normalizedSpellingOf(name);
+  if (normalized !== name) {
+    const error = new Error(
+      `${JSON.stringify(name)} is not in normalized form` +
+        (normalized === undefined ? "." : `. Its normalized spelling is ${JSON.stringify(normalized)}.`)
+    );
+    (error as any).details = { name, normalized };
+    throw error;
+  }
+
+  // The node is the namehash of the normalized name with the .bso suffix kept.
+  const node = namehash(normalized);
 
   try {
-    const result = await client.getEnsText({
-      name: normalized,
-      key: "bitsocial",
+    const record = await client.readContract({
+      address: BSO_REGISTRY.address,
+      abi: registryTextAbi,
+      functionName: "text",
+      args: [node, BSO_TXT_RECORD_KEY],
+      // viem forwards the extra call options to call(). Keep this local to
+      // the request so concurrent background lookups retain their scheduler.
+      ...(batch === false ? { batch: false } : {}),
       ...(blockNumber !== undefined ? { blockNumber } : {}),
     });
 
-    if (result == null) {
+    // The registry returns an empty string for names with no record, which
+    // covers unregistered, expired and grace-period names.
+    if (!record) {
       return undefined;
     }
 
-    return parseBitsocialTxtRecord(result);
+    return parseBitsocialTxtRecord(record);
   } catch (error) {
     if (isAbortError(error)) {
       throw error;
     }
 
     if (error instanceof Error) {
-      (error as any).details = { name, resolvedName, ethName, normalized, blockNumber, chain: "mainnet" };
+      (error as any).details = {
+        name,
+        normalized,
+        node,
+        blockNumber,
+        chain: BSO_REGISTRY.chain.name,
+        registryAddress: BSO_REGISTRY.address,
+      };
     }
     throw error;
   }
 }
 
-function isSocketClosed(socket: WebSocket): boolean {
-  return socket.readyState === socket.CLOSING || socket.readyState === socket.CLOSED;
-}
-
-function closeRpcClient(rpcClient: { close(): void }, provider: string): void {
-  try {
-    rpcClient.close();
-  } catch (error) {
-    log.error(
-      `Failed to close WebSocket for provider "${provider}": ${error instanceof Error ? error.message : error}`
-    );
-  }
-}
-
-// viem's webSocket transport, tied to the resolver's destroy signal:
-// - once destroyed, requests (including viem's retries and a multicall batch
-//   still waiting to flush) fail with AbortError instead of dialing a socket;
-// - destroy closes the socket this transport connected, without dialing one
-//   and without waiting for a connect still in progress;
-// - a socket closed by the server or the network is replaced on the next
-//   request.
+// viem evicts a dropped socket on close. Look it up again for each request,
+// but share an in-progress connection and remember it for teardown. Calling
+// getRpcClient() from destroy() itself would dial a new socket when idle.
 function createWebSocketTransport(url: string, destroySignal: AbortSignal): Transport<"webSocket"> {
   const transport = webSocket(url, { reconnect: false });
-
   return (params) => {
     const { config, value } = transport(params);
-    const getRpcClient = () => value!.getRpcClient();
-    // The socket client requests go through, or the connect in progress.
-    let rpcClient: ReturnType<typeof getRpcClient> | undefined;
-
-    const connect = () => {
-      const connecting = getRpcClient();
-      rpcClient = connecting;
-      // Forget a failed connect so the next request dials again.
-      connecting.catch(() => {
-        if (rpcClient === connecting) rpcClient = undefined;
-      });
-      return connecting;
-    };
-
-    destroySignal.addEventListener(
-      "abort",
-      () => {
-        rpcClient?.then(
-          (client) => closeRpcClient(client, url),
-          () => {}
-        );
-        rpcClient = undefined;
-      },
-      { once: true }
-    );
+    const getClient = () => value!.getRpcClient();
+    let connecting: ReturnType<typeof getClient> | undefined;
+    let active: Awaited<ReturnType<typeof getClient>> | undefined;
 
     return createTransport(
       {
         ...config,
         request: (async ({ method, params }) => {
           throwIfAborted(destroySignal);
-          const current = rpcClient ?? connect();
-          let client = await current;
-          throwIfAborted(destroySignal);
-
-          // With reconnect off, viem keeps a socket closed by the server or
-          // the network in its cache and fails every later request on it.
-          // Closing that client evicts it, so connect again.
-          if (isSocketClosed(client.socket)) {
-            if (rpcClient === current) {
-              rpcClient = undefined;
-              closeRpcClient(client, url);
-            }
-            client = await (rpcClient ?? connect());
+          const pending = (connecting ??= getClient());
+          try {
+            const client = await pending;
             throwIfAborted(destroySignal);
+            active = client;
+          } finally {
+            if (connecting === pending) connecting = undefined;
           }
-
-          // Send on the client this transport tracks, as viem's own webSocket
-          // request does after its cache lookup. Going through config.request
-          // would look the client up in viem's per-URL cache again, which
-          // another resolver on the same URL can have replaced or emptied,
-          // and reach a socket that this transport neither checks nor closes.
           const body = { method, params };
-          const { error, result } = await client.requestAsync({ body, timeout: config.timeout });
+          const { error, result } = await active.requestAsync({ body, timeout: config.timeout });
           if (error) throw new RpcRequestError({ body, error, url });
           return result;
         }) as typeof config.request,
       },
-      value
+      {
+        ...value,
+        async closeResolverSocket() {
+          const client = connecting ? await connecting : active;
+          client?.close();
+        },
+      }
     );
   };
 }
@@ -319,22 +368,12 @@ class ResolverRuntimeImpl implements ResolverRuntime {
     if (url && isWebSocketUrl(url)) {
       transport = createWebSocketTransport(url, destroySignal);
     } else {
-      transport = http(url, {
-        // viem aborts init.signal when its per-request timeout fires. Passing
-        // the destroy signal as fetchOptions.signal would replace that signal
-        // and disable the timeout, so combine the two instead.
-        fetchFn: (input, init) =>
-          fetch(input, {
-            ...init,
-            signal: init?.signal
-              ? AbortSignal.any([init.signal, destroySignal])
-              : destroySignal,
-          }),
-      });
+      // viem 2.58.10 combines this signal with its per-request timeout.
+      transport = http(url, { fetchOptions: { signal: destroySignal } });
     }
 
     return createPublicClient({
-      chain: mainnet,
+      chain: BSO_REGISTRY.chain,
       transport,
       ...(batch === false
         ? {}
@@ -348,10 +387,10 @@ export function createResolverRuntime(): ResolverRuntime {
 }
 
 export function canResolveBso({ name }: CanResolveBsoArgs): boolean {
-  return isBsoAliasDomain(name);
+  return isBsoName(name);
 }
 
-export abstract class BaseBsoResolver implements NameResolverInterface {
+export abstract class BaseBsoResolver {
   readonly key: string;
   readonly provider: string;
 
@@ -372,19 +411,32 @@ export abstract class BaseBsoResolver implements NameResolverInterface {
     return canResolveBso({ name });
   }
 
+  /** The normalized spelling of a `.bso` name. Synchronous and local: no
+   *  client, no network. See `normalizeBsoName`. */
+  normalize({ name }: { name: string }): string {
+    return normalizeBsoName({ name });
+  }
+
   async resolve({
     name,
     blockNumber,
     abortSignal,
+    batch,
+    log,
   }: {
     name: string;
     blockNumber?: bigint;
     abortSignal?: AbortSignal;
+    /** Send this lookup immediately, leaving concurrent calls batched. */
+    batch?: false;
+    log: Logger;
   }): Promise<BsoResolveResult | undefined> {
+    assertLog(log, "resolve()");
     if (this._destroyed) {
       throw new Error("Cannot resolve after destroy() has been called.");
     }
 
+    throwIfAborted(abortSignal);
     if (!this._client) {
       this._client = this.runtime.createClient(
         this.provider,
@@ -399,28 +451,43 @@ export abstract class BaseBsoResolver implements NameResolverInterface {
 
     try {
       return await withAbortSignal(
-        () => resolveWithClient({ client: this._client!, name, blockNumber }),
+        () => resolveWithClient({ client: this._client!, name, blockNumber, batch }),
         combinedSignal
       );
     } catch (error) {
       if (error instanceof Error && (error as any).details) {
-        (error as any).details.provider = this.provider;
+        (error as any).details.provider = providerHost(this.provider);
       }
       log.trace(
-        `Failed to resolve "${name}" with provider "${this.provider}": ${error instanceof Error ? error.message : error}`
+        `Failed to resolve "${name}" with provider "${providerHost(this.provider)}": ${errorSummary(error)}`
       );
       throw error;
     }
   }
 
-  async destroy(): Promise<void> {
+  async destroy(opts: { log: Logger }): Promise<void> {
+    const log = opts?.log;
+    assertLog(log, "destroy()");
     if (this._destroyed) return;
     this._destroyed = true;
 
-    // Abort all in-flight resolves. The transports listen to this signal: HTTP
-    // fetches are cancelled and the WebSocket, if one was connected, is closed.
+    // Abort all in-flight resolves and cancel HTTP fetches via transport signal
     this._destroyController.abort();
 
+    // A provider can stay silent during connect. Close that socket as soon as
+    // it opens, without blocking destroy() or letting a retry send on it.
+    const transport = this._client?.transport;
+    if (
+      transport?.type === "webSocket" &&
+      "closeResolverSocket" in transport &&
+      typeof transport.closeResolverSocket === "function"
+    ) {
+      void transport.closeResolverSocket().catch((error: unknown) => {
+        log.error(
+          `Failed to close WebSocket for provider "${providerHost(this.provider)}": ${errorSummary(error)}`
+        );
+      });
+    }
     this._client = null;
   }
 }
