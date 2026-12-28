@@ -1,12 +1,14 @@
 import { expectTypeOf, test } from "vitest";
 import type { Logger as PkcJsLogger, NameResolverInterface } from "@pkcprotocol/pkc-js";
 import { BsoResolver } from "../../src/index.js";
+import type { HeliosBsoResolver } from "../../src/helios.js";
 
 test("BsoResolver structurally satisfies pkc-js NameResolverInterface", () => {
   expectTypeOf<NameResolverInterface>().not.toBeAny();
   expectTypeOf<PkcJsLogger>().not.toBeAny();
   expectTypeOf<NameResolverInterface["resolve"]>().not.toBeAny();
   expectTypeOf<BsoResolver>().toExtend<NameResolverInterface>();
+  expectTypeOf<HeliosBsoResolver>().toExtend<NameResolverInterface>();
 });
 
 test("pkc-js requires normalize() of a name resolver, so the check above covers it", () => {
