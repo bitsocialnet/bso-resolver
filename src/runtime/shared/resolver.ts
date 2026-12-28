@@ -315,9 +315,10 @@ async function resolveWithClient({
   }
 }
 
-// viem evicts a dropped socket on close. Look it up again for each request,
-// but share an in-progress connection and remember it for teardown. Calling
-// getRpcClient() from destroy() itself would dial a new socket when idle.
+// viem coalesces same-URL dials in one batch, even across a destroy and
+// immediate recreation. The first live request claims that client. A late
+// cleanup must neither close a replacement's socket nor open one of its own.
+const claimedSockets = new WeakSet<object>();
 function createWebSocketTransport(url: string, destroySignal: AbortSignal): Transport<"webSocket"> {
   const transport = webSocket(url, { reconnect: false });
   return (params) => {
@@ -331,13 +332,18 @@ function createWebSocketTransport(url: string, destroySignal: AbortSignal): Tran
         ...config,
         request: (async ({ method, params }) => {
           throwIfAborted(destroySignal);
-          const pending = (connecting ??= getClient());
-          try {
-            const client = await pending;
-            throwIfAborted(destroySignal);
-            active = client;
-          } finally {
-            if (connecting === pending) connecting = undefined;
+          // A separate handshake can overwrite viem's URL cache. Keep using
+          // this resolver's own live socket until it actually disconnects.
+          if (!active || active.socket.readyState !== active.socket.OPEN) {
+            const pending = (connecting ??= getClient());
+            try {
+              const client = await pending;
+              throwIfAborted(destroySignal);
+              claimedSockets.add(client);
+              active = client;
+            } finally {
+              if (connecting === pending) connecting = undefined;
+            }
           }
           const body = { method, params };
           const { error, result } = await active.requestAsync({ body, timeout: config.timeout });
@@ -348,8 +354,18 @@ function createWebSocketTransport(url: string, destroySignal: AbortSignal): Tran
       {
         ...value,
         async closeResolverSocket() {
-          const client = connecting ? await connecting : active;
-          client?.close();
+          if (!connecting) {
+            active?.close();
+            return;
+          }
+          const client = await connecting;
+          // Let every promise in viem's connection batch deliver this handle
+          // before closing an unclaimed dial. destroy() never waits on it.
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (!claimedSockets.has(client)) {
+            claimedSockets.add(client);
+            client.close();
+          }
         },
       }
     );

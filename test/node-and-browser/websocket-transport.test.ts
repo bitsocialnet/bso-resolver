@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { encodeFunctionResult, type Hex } from "viem";
 import { BsoResolver } from "@bitsocial/bso-resolver";
 import { createTestLog } from "../test-log.js";
@@ -122,6 +122,10 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     vi.unstubAllGlobals();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     FakeWebSocket.instances = [];
     FakeWebSocket.autoOpen = true;
@@ -158,6 +162,7 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
   });
 
   it("destroy() during an in-flight request does not open another socket", async () => {
+    vi.useFakeTimers();
     FakeWebSocket.answer = false;
     const resolver = new BsoResolver({ key: "bso-ws", provider: uniqueProvider(), batch: false });
 
@@ -167,13 +172,14 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     await resolver.destroy({ log });
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 
-    // Longer than viem's first retry delay (150ms)
-    await sleep(500);
+    // Drive the retry backoff and each queued connection attempt.
+    await vi.advanceTimersByTimeAsync(2000);
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(FakeWebSocket.instances[0]!.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
   it("destroy() inside the batch window opens no socket and sends nothing", async () => {
+    vi.useFakeTimers();
     const resolver = new BsoResolver({
       key: "bso-ws",
       provider: uniqueProvider(),
@@ -184,8 +190,8 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     await resolver.destroy({ log });
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 
-    // Longer than the batch window
-    await sleep(500);
+    // Flush the batch and the following zero-delay connection queue.
+    await vi.advanceTimersByTimeAsync(2000);
     expect(FakeWebSocket.instances).toHaveLength(0);
   });
 
@@ -208,6 +214,55 @@ describe("BsoResolver WebSocket transport (real viem client)", () => {
     await vi.waitFor(() => expect(socket!.readyState).toBe(FakeWebSocket.CLOSED));
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(socket!.ethCalls).toHaveLength(0);
+  });
+
+  it("keeps the replacement socket when a destroyed resolver's dial opens late", async () => {
+    const provider = uniqueProvider();
+    FakeWebSocket.autoOpen = false;
+    const first = new BsoResolver({ key: "first", provider, batch: false });
+    const pending = first.resolve({ log, name: "a.bso" });
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await first.destroy({ log });
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+
+    FakeWebSocket.autoOpen = true;
+    const second = new BsoResolver({ key: "second", provider, batch: false });
+    await second.resolve({ log, name: "b.bso" });
+    const [late, current] = FakeWebSocket.instances;
+    late!.open();
+    await vi.waitFor(() => expect(late!.readyState).toBe(FakeWebSocket.CLOSED));
+    await second.resolve({ log, name: "c.bso" });
+    await second.destroy({ log });
+
+    expect(current!.readyState).toBe(FakeWebSocket.CLOSED);
+    expect(current!.ethCalls).toHaveLength(2);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it("lets a replacement claim the same queued viem connection without a retry", async () => {
+    vi.useFakeTimers();
+    const provider = uniqueProvider();
+    const first = new BsoResolver({ key: "first", provider, batch: false });
+    const pending = first.resolve({ log, name: "a.bso" });
+    // The connection batch is queued, but its zero-delay timer has not run yet.
+    await first.destroy({ log });
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    const second = new BsoResolver({ key: "second", provider, batch: false });
+    const result = second.resolve({ log, name: "b.bso" });
+    // Browser module loading is independent of the fake clock. Wait for
+    // viem to finish importing isows and send before driving the response.
+    await vi.waitFor(() =>
+      expect(FakeWebSocket.instances.some((socket) => socket.ethCalls.length > 0)).toBe(true)
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(result).resolves.toEqual({ publicKey: VALID_PUBLIC_KEY });
+    await second.destroy({ log });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0]!.ethCalls).toHaveLength(1);
+    expect(FakeWebSocket.instances[0]!.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
   it("reconnects once for concurrent requests after a dropped socket", async () => {

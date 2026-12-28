@@ -187,7 +187,7 @@ Aborts in-flight resolves, closes the WebSocket connection (if any), and release
 
 - **`log`** - A `Logger` from `@pkcprotocol/pkc-logger` (pkc-js passes one). A failure to close the WebSocket is logged at `error` level. Throws `TypeError` if missing.
 
-After `destroy()`, calling `resolve()` will throw, even if the resolver was never used. A pending WebSocket connection closes as soon as it opens. Shutdown does not wait for the handshake.
+After `destroy()`, calling `resolve()` will throw, even if the resolver was never used. Shutdown does not wait for a pending WebSocket handshake. When the connection opens it is closed unless a replacement resolver for the same provider has already claimed it.
 
 ## Batching
 
