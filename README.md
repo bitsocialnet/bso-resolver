@@ -95,6 +95,61 @@ await resolver.destroy({ log });
 await resolver2.destroy({ log });
 ```
 
+## Verified reads with Helios (optional)
+
+For current `.bso` records, `HeliosBsoResolver` uses an in-process Ethereum
+light client. It runs the registry call locally with proofs from the execution
+RPC. The standard resolver and its entry points stay unchanged.
+
+```bash
+npm install @a16z/helios@0.12.2
+```
+
+```ts
+import { HeliosBsoResolver } from "@bitsocial/bso-resolver/helios";
+import Logger from "@pkcprotocol/pkc-logger";
+
+async function lookup(checkpoint: string) {
+  const log = Logger({ namespace: "my-app:bso" });
+  const resolver = new HeliosBsoResolver({
+    key: "bso-helios-mainnet",
+    provider: "https://ethereum-rpc.publicnode.com",
+    consensusRpcUrl: "https://ethereum-beacon-api.publicnode.com",
+    checkpoint,
+  });
+
+  try {
+    return await resolver.resolve({ name: "example.bso", log });
+  } finally {
+    await resolver.destroy({ log });
+  }
+}
+```
+
+**Supply a recent trusted checkpoint.** Get the 32-byte block root of the
+first slot of a finalized Ethereum mainnet epoch from an independent source
+you trust. Follow [Helios checkpoint guidance](https://github.com/a16z/helios#usage)
+and refresh the root before it ages out. The resolver checks the hex format.
+You are responsible for its authenticity and freshness. A root supplied by
+the same untrusted service would give that service control of your starting
+point. This mode uses the explicit checkpoint, with no browser storage or
+automatic checkpoint discovery.
+
+Use one resolver per execution endpoint and reuse it across lookups.
+`provider` must support execution proofs and `consensusRpcUrl` must support
+Beacon light-client requests. Both take HTTP(S) URLs. Use HTTPS for remote
+servers. The first lookup starts sync. Sync and verification add RPC calls
+and can trigger rate limits. Historical `blockNumber` reads are unsupported.
+A sync error, failed verification or a 30-second transport timeout rejects
+the lookup. There is no fallback to a plain RPC read. Use a distinct cache
+namespace and resolver key so that ordinary cached results are never used
+as verified answers.
+
+Cancellation stops the caller waiting. A shared sync or read may continue
+in WebAssembly. `destroy()` rejects pending lookups immediately and releases
+the client once its running calls settle. After a timeout, new reads fail
+while those calls drain. The next lookup can then start a fresh sync.
+
 ## Recommended chain providers
 
 The following free public mainnet RPCs are the recommended defaults. Each was checked against the registry on 2026-11-30 with the live suite (`BSO_LIVE_PROVIDER=<url> npm run test:live`):
@@ -266,6 +321,7 @@ The package publishes separate Node and browser entry points.
 - Explicit subpaths are also available:
   - `@bitsocial/bso-resolver/browser`
   - `@bitsocial/bso-resolver/node`
+  - `@bitsocial/bso-resolver/helios` (requires the optional `@a16z/helios` peer)
 
 ## Publishing to npm
 
