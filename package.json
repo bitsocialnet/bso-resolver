@@ -44,7 +44,7 @@
     "test:browser:install": "playwright install chromium firefox",
     "test:browser:watch": "vitest --project browser",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "typecheck": "tsc --noEmit && node test/check-peer-types.mjs",
     "prepare": "husky && tsup",
     "release": "HUSKY=0 release-it --config config/.release-it.json"
   },
@@ -62,7 +62,6 @@
   "devDependencies": {
     "@commitlint/cli": "20.4.3",
     "@commitlint/config-conventional": "20.4.3",
-    "@pkcprotocol/pkc-js": "0.0.194",
     "@pkcprotocol/pkc-logger": "0.3.1",
     "@release-it/conventional-changelog": "10.0.5",
     "@vitest/browser-playwright": "4.1.12",
@@ -71,6 +70,7 @@
     "husky": "9.1.7",
     "playwright": "1.58.2",
     "release-it": "19.2.4",
+    "tar": "8.2.3",
     "tsup": "9.0.0",
     "typescript": "5.9.3",
     "vitest": "4.1.12"
@@ -81,9 +81,6 @@
     }
   },
   "overrides": {
-    "@pkcprotocol/pkc-js": {
-      "probe-image-size": "7.5.0"
-    },
     "get-uri": {
       "basic-ftp": "6.2.8"
     },

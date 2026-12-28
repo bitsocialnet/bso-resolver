@@ -3,6 +3,9 @@ import type { Logger as PkcJsLogger, NameResolverInterface } from "@pkcprotocol/
 import { BsoResolver } from "../../src/index.js";
 
 test("BsoResolver structurally satisfies pkc-js NameResolverInterface", () => {
+  expectTypeOf<NameResolverInterface>().not.toBeAny();
+  expectTypeOf<PkcJsLogger>().not.toBeAny();
+  expectTypeOf<NameResolverInterface["resolve"]>().not.toBeAny();
   expectTypeOf<BsoResolver>().toExtend<NameResolverInterface>();
 });
 
