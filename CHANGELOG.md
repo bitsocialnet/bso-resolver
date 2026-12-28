@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.6](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.5...v0.3.6) (2026-12-28)
+
+### Features
+
+* **resolve:** verify current .bso records with optional Helios ([#25](https://github.com/bitsocialnet/bso-resolver/issues/25)) ([da533dc](https://github.com/bitsocialnet/bso-resolver/commit/da533dc2ea7789ce397365beb835fa3e1d0adf41)), closes [#1](https://github.com/bitsocialnet/bso-resolver/issues/1)
+
 ## [0.3.5](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.4...v0.3.5) (2026-12-28)
 
 ## [0.3.4](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.3...v0.3.4) (2026-12-28)
