@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.4](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.3...v0.3.4) (2026-12-28)
+
+### Features
+
+* **resolve:** allow direct reads and recover dropped transports safely ([#12](https://github.com/bitsocialnet/bso-resolver/issues/12)) ([2f89fc4](https://github.com/bitsocialnet/bso-resolver/commit/2f89fc484fd76f5fc15176039d825986d4b46825)), closes [#7](https://github.com/bitsocialnet/bso-resolver/issues/7) [#8](https://github.com/bitsocialnet/bso-resolver/issues/8) [#11](https://github.com/bitsocialnet/bso-resolver/issues/11) [#17](https://github.com/bitsocialnet/bso-resolver/issues/17)
+
 ## [0.3.3](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.2...v0.3.3) (2026-12-19)
 
 ## [0.3.2](https://github.com/bitsocialnet/bso-resolver/compare/v0.3.1...v0.3.2) (2026-12-08)
