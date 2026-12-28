@@ -224,7 +224,7 @@ This module does not cache. Every call to `resolve()` makes a fresh RPC request 
 
 ## Testing
 
-For development with pkc-js 0.0.194, use Node 22.23.5+ on 22.x or 24.22.3+ on 24.x.
+Run `npm ci` and `npm run typecheck` on Node 22 or 24 LTS. The type test uses the published `@pkcprotocol/pkc-js@0.0.194` declarations. On the first run, npm needs registry access unless the tarball is already cached. The test verifies its SHA-512 checksum and extracts only declarations and the package manifest into a temporary directory. It never installs or runs the SDK.
 
 Run the full test suite with:
 

@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // Runs after `pretest` builds dist/. The published types must not import
-// pkc-js or pkc-logger: both are devDependencies, and standalone users install
-// neither. tsup inlines pkc-logger's Logger type (see tsup.config.ts).
+// pkc-js or pkc-logger. Standalone users need neither for these types.
+// tsup inlines pkc-logger's Logger type (see tsup.config.ts).
 const distDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist");
 const dtsFiles = readdirSync(distDir).filter((f) => f.endsWith(".d.ts"));
 
